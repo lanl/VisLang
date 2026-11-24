@@ -89,9 +89,17 @@ class FormatAdapter:
         """Read metadata only; return an unloaded DatasetInfo."""
         raise NotImplementedError
 
+    def read(self, filepath, location):
+        """Return the FULL numpy array for `location`. The simple way to write a
+        reader: override this and the default read_array narrows it."""
+        raise NotImplementedError(
+            f"{type(self).__name__} defines neither read() nor read_array()")
+
     def read_array(self, filepath, location, selection):
-        """Return one selected numpy array for `location`."""
-        raise NotImplementedError
+        """Return one selected numpy array for `location`. Default: read() the
+        whole array, then cut it to the selection. Override to push the
+        selection into the read (a partial read) instead."""
+        return apply_selection(self.read(filepath, location), selection)
 
 
 # ---------------------------------------------------------------------------
@@ -1340,13 +1348,31 @@ def _ensure_generated_loaded():
             pass
 
 
-def get_adapter(filepath):
+def _user_adapters():
+    """Readers the user wrote, in the order they are asked (user_adapters.py,
+    imported lazily: it imports FormatAdapter from here)."""
+    from vislang.formats import user_adapters
+    return user_adapters.installed()
+
+
+def _claims(adapter, filepath):
+    """A reader's answer to "is this file yours?". A user reader whose check
+    raises has not claimed the file; `sieve adapter which` shows the error."""
+    try:
+        return bool(adapter.can_handle(filepath))
+    except Exception:
+        return False
+
+
+def get_adapter(filepath, skip_user=False):
     """Return an adapter for filepath.
 
-    Tier 0: registered readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz,
-    and size-checked raw volumes).
-    Tier 1: a previously-frozen LLM-generated adapter, else one generated now.
-    Raises UnsupportedFormatError if nothing can read it.
+    User readers first (`sieve adapter add`), each deciding by its own
+    can_handle; then Tier 0: registered readers (yt, VTK, HDF5, netCDF-3, FITS,
+    GenericIO, npz, and size-checked raw volumes); then Tier 1: a frozen,
+    verified generated adapter. `skip_user` is the fallback when a user reader
+    claimed the file and then failed on it. Raises NeedsAdapterError if nothing
+    can read it.
     """
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"File not found: {filepath}")
@@ -1354,6 +1380,13 @@ def get_adapter(filepath):
         raise UnsupportedFormatError(
             f"{filepath!r} is a directory. A folder source is a timeseries handled "
             f"per-timestep by the planner; a single file is expected here.")
+
+    # The user's own readers — asked before Sieve's, so a reader written for a
+    # kind of file gets it. Whether it takes the file is its can_handle's call.
+    if not skip_user:
+        for adapter_cls in _user_adapters():
+            if _claims(adapter_cls, filepath):
+                return adapter_cls()
 
     # Tier 0 — yt first, then the specific magic-byte readers
     for adapter_cls in REGISTRY:
@@ -1381,14 +1414,25 @@ def get_adapter(filepath):
     raise NeedsAdapterError(filepath, evidence)
 
 
+def _adapter_for_name(name):
+    """The adapter (class or generated instance) whose name a DatasetInfo
+    carries as its filetype, or None."""
+    adapter = _BY_NAME.get(name)
+    if adapter is not None:
+        return adapter
+    for adapter_cls in _user_adapters():
+        if adapter_cls.name == name:
+            return adapter_cls
+    _ensure_generated_loaded()
+    return _GENERATED_BY_NAME.get(name)
+
+
 def adapter_capabilities(dataset_info):
     """{flag: bool} for the adapter behind a DatasetInfo — lets the planner
     report/decide pushdown without instantiating a reader."""
-    cls = _BY_NAME.get(dataset_info.filetype)
-    if cls is None:
-        _ensure_generated_loaded()
-        inst = _GENERATED_BY_NAME.get(dataset_info.filetype)
-        cls = type(inst) if inst is not None else FormatAdapter
+    found = _adapter_for_name(dataset_info.filetype)
+    cls = (found if isinstance(found, type) else type(found)) if found is not None \
+        else FormatAdapter
     caps = {"strided_read": getattr(cls, 'supports_strided_read', False),
             "column_pushdown": getattr(cls, 'supports_column_pushdown', False),
             "fast_axis": getattr(cls, 'fast_axis', None)}
@@ -1400,12 +1444,8 @@ def adapter_capabilities(dataset_info):
 
 def get_adapter_for_info(dataset_info):
     """Return the adapter that produced a given DatasetInfo (route load back)."""
-    adapter_cls = _BY_NAME.get(dataset_info.filetype)
-    if adapter_cls is not None:
-        return adapter_cls()
-    _ensure_generated_loaded()
-    inst = _GENERATED_BY_NAME.get(dataset_info.filetype)
-    if inst is not None:
-        return inst
+    found = _adapter_for_name(dataset_info.filetype)
+    if found is not None:
+        return found() if isinstance(found, type) else found
     raise UnsupportedFormatError(
         f"No adapter for filetype {dataset_info.filetype!r}")

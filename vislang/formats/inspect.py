@@ -23,7 +23,9 @@ auto-detected from the variable names. Pass positions=('x','y','z') to override.
 
 import os
 import re
+import sys
 
+from vislang.formats.dataset_info import DatasetInfo
 from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
                       UnsupportedFormatError, NeedsAdapterError)
 
@@ -39,12 +41,37 @@ def is_remote(uri):
 def inspect_file(filepath, positions=None):
     """LOCAL primitive: read one on-disk file's metadata into a DatasetInfo.
     Stays transport-blind — remote resolution is inspect_source's job."""
-    info = get_adapter(filepath).inspect(filepath)
+    info = _inspect_with(get_adapter(filepath), filepath)
     # Resolve which variables are spatial coordinates once, at the format
     # boundary, so render/etc. stay meaning-blind. None when there are no
     # explicit coordinate variables (e.g. a grid).
     info.positions = positions if positions is not None else _auto_positions(info)
     return info
+
+
+def _inspect_with(adapter, filepath):
+    """adapter.inspect(filepath). A user's reader that claimed the file and then
+    failed on it hands the file to the next reader in line, with a warning that
+    names it; if no other reader takes the file, its own error stands."""
+    from vislang.formats import user_adapters
+    if not user_adapters.is_user_adapter(adapter):
+        return adapter.inspect(filepath)
+    try:
+        info = adapter.inspect(filepath)
+        if not isinstance(info, DatasetInfo):
+            raise TypeError(f"inspect() returned {type(info).__name__}, "
+                            f"not a DatasetInfo")
+        info.filetype = adapter.name      # reads route back to this reader by name
+        return info
+    except Exception as e:
+        try:
+            fallback = get_adapter(filepath, skip_user=True)
+        except (NeedsAdapterError, UnsupportedFormatError):
+            raise e from None
+        print(f"[Sieve] adapter {adapter.name!r} claimed {filepath} but failed: "
+              f"{type(e).__name__}: {e}. Reading it with {fallback.name!r} instead.",
+              file=sys.stderr)
+        return fallback.inspect(filepath)
 
 
 def _auto_positions(info):

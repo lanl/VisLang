@@ -9,6 +9,28 @@ fetch one array, applying the narrowing via `indexer`/`apply_selection`.
 `DatasetInfo` is the format boundary: once `inspect` fills it, everything
 downstream is format-blind.
 
+## User adapters (`user_adapters.py`) — asked before the ladder
+
+A reader the user wrote by hand is a `FormatAdapter` subclass in one `.py` file
+in `paths.user_adapters_dir()` (`<home>/adapters`, or `$VISLANG_ADAPTERS`).
+`get_adapter` asks these first, in file order, and each takes a file only when
+its own `can_handle` says so — precision is the author's job. A user reader
+that claims a file and then fails in `inspect` hands the file to the next
+reader (`inspect._inspect_with`), with a warning; its error stands only when no
+other reader takes the file. Names are routing keys, so a user adapter may not
+take a built-in's name or another user adapter's.
+
+There is no verification gate: the person who wrote it vouches for it, as for
+an edit to this file. The gate stays on the model's route. `sieve adapter test`
+is the check on request — inspect, then a narrowed corner read compared with a
+wider read cut down. `sieve adapter new` writes a template from
+`adapter_templates/` (`basic`: `read()` returns the full array and the base
+`read_array` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
+hyperslab pushdown, is inherited through `variable_locations`).
+
+Not yet: user adapters are local only. The remote reducer runs `inspect_file`
+in the remote checkout, which has its own (usually empty) folder.
+
 ## The trust ladder
 - **Tier 0 — installed, hand-written readers (full trust).** `yt` first (it
   auto-detects most simulation formats with proper fields/units), then magic-byte

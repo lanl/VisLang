@@ -163,7 +163,10 @@ the rule that layer owns — read those first when working inside a folder.
   `adapters.py` holds the Tier-0 readers (yt, VTK, HDF5, netCDF-3, FITS,
   GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model
   handshake (`gather_adapter_evidence`, `conform_and_freeze`);
-  `generated_adapters/` the frozen modules; `schema_binding.py` HDF5 semantics.
+  `generated_adapters/` the frozen modules; `schema_binding.py` HDF5 semantics;
+  `user_adapters.py` readers the user writes by hand (`sieve adapter
+  new|add|list|which|test|remove`, templates in `adapter_templates/`), asked
+  before every other reader, local only for now.
   → `instructions/adapters.md`, `instructions/soundness.md`.
 - **Sinks** — `vislang/output/`: `render.py` (headless k3d → browser;
   `instructions/rendering.md`), `save.py` (format-preserving writer).

@@ -143,6 +143,7 @@ The `provenance` MCP tool reads a record back, and can also return just the spec
 `save` chooses the output format from the file extension; converting between formats only takes a change of extension. If the extension isn't recognized, Sieve keeps the source's format.
 
 The raw-volume reader started as a custom reader that an agent wrote and Sieve verified. Any format that `inspect` doesn't recognize can be added the same way, as described in [Usage with MCP](#usage-with-mcp).
+You can also write a reader yourself: `sieve adapter new <name>` gives you a template to fill in, and `sieve adapter add` installs it ([instructions/writing-adapters.md](instructions/writing-adapters.md)).
 
 ## Where to read next
 

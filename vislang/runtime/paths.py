@@ -69,3 +69,10 @@ def bindings_dir():
     new = os.path.join(home(), "bindings")
     _migrate(os.path.join(_ROOT, "binding_cache"), new)
     return new
+
+
+def user_adapters_dir():
+    """Readers the user wrote by hand (`sieve adapter add`). `$VISLANG_ADAPTERS`
+    overrides; else `<home>/adapters`, so they survive a pull or reinstall of
+    the code and never sit inside the package."""
+    return os.environ.get("VISLANG_ADAPTERS") or os.path.join(home(), "adapters")

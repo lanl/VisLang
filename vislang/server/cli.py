@@ -12,21 +12,25 @@ shell scripts and CI.
     sieve execute spec.py [--confirm]             # run the reduction / transfer
     sieve api <op> --request F --result F         # JSON interface for front ends
     sieve render-cost heptane_302x302x302.raw     # per-file render payload estimate
-    sieve submit-adapter FILE adapter.py          # verify+freeze a reader you wrote
+    sieve submit-adapter FILE adapter.py          # verify+freeze a model-written reader
     sieve submit-binding FILE binding.json        # verify+freeze an HDF5 binding
+    sieve adapter new|add|list|which|test|remove  # readers you write yourself
 """
 import argparse
 import sys
 
 from vislang.server.cli_core import (do_inspect, do_estimate, do_execute,
                       do_estimate_render_cost, do_submit_adapter,
-                      do_submit_binding, do_connect, do_disconnect)
+                      do_submit_binding, do_connect, do_disconnect,
+                      do_adapter_new, do_adapter_add, do_adapter_remove,
+                      do_adapter_list, do_adapter_which, do_adapter_test)
 
 # A report is "bad" (non-zero exit) when it starts with one of these markers or
 # holds the run. The reports are prose for humans/LLMs; this is the thin machine
 # signal a shell needs. `NEEDS CONFIRM`/`NEEDS ALLOCATION`/`NEEDS SESSION` are
 # holds, not success.
 _BAD_PREFIXES = ("ERROR", "NEEDS_ADAPTER", "NEEDS_SESSION", "ADAPTER REJECTED",
+                 "ADAPTER NOT ADDED", "ADAPTER TEST FAILED",
                  "BINDING REJECTED", "BINDING error", "UNREACHABLE",
                  "NOT CONNECTED", "SCHEMA UNAVAILABLE")
 _BAD_STATUSES = ("Status: FAILED", "Status: BUILD FAILED",
@@ -87,13 +91,32 @@ def build_parser():
     pr = sub.add_parser("render-cost", help="per-file render payload + read cost")
     pr.add_argument("filepath")
 
-    pa = sub.add_parser("submit-adapter", help="verify+freeze a reader module you wrote")
+    pa = sub.add_parser("submit-adapter", help="verify+freeze a reader the model wrote "
+                                             "(the NEEDS_ADAPTER handshake)")
     pa.add_argument("filepath", help="the real file the adapter must read")
     pa.add_argument("module", help="path to the adapter .py module")
 
     pb = sub.add_parser("submit-binding", help="verify+freeze an HDF5 semantic binding")
     pb.add_argument("filepath", help="the HDF5 file the binding describes")
     pb.add_argument("binding", help="path to the binding .json")
+
+    pad = sub.add_parser("adapter", help="readers you write yourself for your "
+                                         "own file formats")
+    asub = pad.add_subparsers(dest="action", required=True, metavar="<action>")
+    an = asub.add_parser("new", help="write a starter adapter to fill in")
+    an.add_argument("name", help="format name, e.g. mysim (writes mysim.py)")
+    an.add_argument("--base", choices=("basic", "hdf5"), default="basic",
+                    help="hdf5: build on Sieve's HDF5 reader (default basic)")
+    an.add_argument("--dir", default=".", help="where to write it (default .)")
+    aa = asub.add_parser("add", help="install an adapter file")
+    aa.add_argument("module", help="the adapter .py file")
+    asub.add_parser("list", help="installed adapters, in the order they are asked")
+    aw = asub.add_parser("which", help="which reader takes a file, and who else would")
+    aw.add_argument("filepath")
+    at = asub.add_parser("test", help="inspect a file and check a small read")
+    at.add_argument("filepath")
+    ar = asub.add_parser("remove", help="uninstall an adapter")
+    ar.add_argument("name", help="adapter name or file name")
 
     papi = sub.add_parser("api", help="machine interface for front ends: JSON in, "
                                       "JSON out (vislang/server/api.py)")
@@ -130,6 +153,15 @@ def main(argv=None):
             report = do_estimate_render_cost(args.filepath)
         elif args.cmd == "submit-adapter":
             report = do_submit_adapter(args.filepath, _read(args.module))
+        elif args.cmd == "adapter":
+            report = {
+                "new": lambda: do_adapter_new(args.name, args.base, args.dir),
+                "add": lambda: do_adapter_add(args.module),
+                "list": do_adapter_list,
+                "which": lambda: do_adapter_which(args.filepath),
+                "test": lambda: do_adapter_test(args.filepath),
+                "remove": lambda: do_adapter_remove(args.name),
+            }[args.action]()
         elif args.cmd == "submit-binding":
             report = do_submit_binding(args.filepath, _read(args.binding))
         else:                                   # unreachable: argparse requires cmd

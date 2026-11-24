@@ -9,13 +9,17 @@ format is; everything downstream is format-blind.
 | `series.py` | `describe_series` — a timeseries' `#N` labels in a few words (runs, steps, gaps); standard library only, shared with the ParaView panel |
 | `adapters.py` | the Tier-0 trusted readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) and `NeedsAdapterError` |
 | `dataset_info.py` | `DatasetInfo`, the format-neutral schema every layer above reads, plus `geometry` and its narrowing algebra |
+| `user_adapters.py` | readers the user wrote by hand: load the adapters folder, add/remove/new, and the `which`/`test` checks behind `sieve adapter` |
+| `adapter_templates/` | the starter files `sieve adapter new` copies (`basic`, `hdf5`) |
 | `llm_adapter.py` | the Tier-1 handshake: gather evidence, conform a proposed reader, freeze it |
 | `schema_binding.py` | semantic bindings for HDF5 files that only expose a generic tree |
 | `generated_adapters/` | frozen, verified adapter modules, loaded by path at run time |
 
 ## The rule
 
-Readers are chosen by a trust ladder, never by inspecting bytes and hoping:
+Readers the user wrote (`user_adapters.py`) are asked first, each deciding by
+its own `can_handle`; the person who wrote one vouches for it. After them,
+readers are chosen by a trust ladder, never by inspecting bytes and hoping:
 
 1. an installed, trusted library
 2. a verified, frozen adapter from `generated_adapters/`

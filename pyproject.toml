@@ -53,6 +53,6 @@ vislang-mcp = "vislang.server.mcp_server:mcp.run"
 include = ["vislang*"]
 
 [tool.setuptools.package-data]
-# Frozen, verified adapters are loaded by file path at runtime, not imported as
-# a subpackage — they must still ship with the package.
-"vislang.formats" = ["generated_adapters/*.py"]
+# Frozen, verified adapters and the `sieve adapter new` templates are read by
+# file path at runtime, not imported as subpackages — they must still ship.
+"vislang.formats" = ["generated_adapters/*.py", "adapter_templates/*.py"]

@@ -501,6 +501,89 @@ def do_submit_adapter(filepath, module_code):
             f"Re-run inspect({filepath!r}) to author against it.")
 
 
+# --- user adapters (`sieve adapter …`) ---------------------------------------
+
+def do_adapter_new(name, base="basic", folder="."):
+    """Write a starter adapter from a template."""
+    from vislang.formats import user_adapters
+    try:
+        path = user_adapters.new(name, base=base, folder=folder)
+    except ValueError as e:
+        return f"ERROR: {e}"
+    return (f"Wrote {path}. Fill in the parts marked FILL IN, then:\n"
+            f"  sieve adapter add {os.path.relpath(path)}")
+
+
+def do_adapter_add(path):
+    """Install an adapter file into the user adapters folder."""
+    from vislang.formats import user_adapters
+    try:
+        target, classes = user_adapters.add(path)
+    except ValueError as e:
+        return f"ADAPTER NOT ADDED — {os.path.basename(path)}: {e}"
+    names = ", ".join(repr(c.name) for c in classes)
+    return (f"Added {names} -> {target}\n"
+            f"It is asked before Sieve's own readers and takes a file when its "
+            f"can_handle says so. Check it with: sieve adapter test <file>")
+
+
+def do_adapter_remove(name):
+    from vislang.formats import user_adapters
+    try:
+        return f"Removed {user_adapters.remove(name)}"
+    except ValueError as e:
+        return f"ERROR: {e}"
+
+
+def do_adapter_list():
+    """User adapters in the order they are asked, then any that were skipped."""
+    from vislang.formats import user_adapters
+    from vislang.runtime.paths import user_adapters_dir
+    classes, errors = user_adapters.installed(), user_adapters.load_errors()
+    lines = [f"Your adapters ({user_adapters_dir()}), asked in this order before "
+             f"Sieve's own readers:"]
+    if not classes:
+        lines.append("  (none)  — start one with: sieve adapter new <name>")
+    for i, cls in enumerate(classes, 1):
+        lines.append(f"  {i}. {cls.name:<20} {os.path.basename(cls._sieve_source)}")
+    for path, why in errors:
+        lines.append(f"  skipped {os.path.basename(path)}: {why}")
+    return "\n".join(lines)
+
+
+def do_adapter_which(filepath):
+    """Which reader takes a file, and who else would."""
+    from vislang.formats import user_adapters
+    if not os.path.isfile(filepath):
+        return f"ERROR: no such file: {filepath}"
+    rows = user_adapters.which(filepath)
+    winner = next((i for i, r in enumerate(rows) if r[2] == "claims"), None)
+    lines = [f"Readers for {filepath}, in the order Sieve asks:"]
+    for i, (name, origin, answer) in enumerate(rows):
+        mark = "->" if i == winner else "  "
+        if answer == "no" and origin != "yours":
+            continue                      # Sieve's readers that pass: noise
+        lines.append(f"{mark} {name:<20} {origin:<14} {answer}")
+    if winner is None:
+        lines.append("No reader claims this file.")
+    return "\n".join(lines)
+
+
+def do_adapter_test(filepath):
+    """Inspect a file with the reader Sieve would use and check a small read."""
+    from vislang.formats import user_adapters
+    if not os.path.isfile(filepath):
+        return f"ERROR: no such file: {filepath}"
+    try:
+        name, origin, steps = user_adapters.test(filepath)
+    except NeedsAdapterError:
+        return f"ADAPTER TEST FAILED — no reader claims {filepath}."
+    ok = all(good for good, _ in steps)
+    head = "ADAPTER TEST PASSED" if ok else "ADAPTER TEST FAILED"
+    body = "\n".join(f"  {'ok  ' if good else 'FAIL'} {msg}" for good, msg in steps)
+    return f"{head} — {name!r} ({origin}) on {filepath}\n{body}"
+
+
 def do_submit_binding(filepath, binding_json):
     """Verify a semantic binding against an HDF5 file's own metadata; freeze on
     success. `binding_json` is the binding as a JSON string. Returns the accepted

@@ -1,11 +1,54 @@
-# Writing a reader (the `NEEDS_ADAPTER` handshake)
+# Writing a reader
+
+There are two ways to add a format Sieve does not read: write the reader
+yourself, or let an AI agent write one when `inspect` returns `NEEDS_ADAPTER`.
+
+## Writing one yourself
+
+A reader is one Python file. Start from a template, fill in the parts marked
+`FILL IN`, and install it:
+
+```
+sieve adapter new mysim               # writes mysim.py
+sieve adapter new mysim --base hdf5   # for a layout inside HDF5: reading is inherited
+sieve adapter add mysim.py            # install it
+sieve adapter test /data/run1.h5      # inspect a file and check a small read
+```
+
+The template has three methods. `can_handle` decides which files the reader
+takes, `inspect` describes a file without reading its data, and `read` returns
+one variable as a full array, which Sieve cuts to what the spec asks for. The
+HDF5 template needs only the first two.
+
+Your readers are asked before Sieve's own, and each takes a file only when its
+`can_handle` returns True. So check something inside the file, such as a group
+name, a magic number or a header field, rather than the extension alone. A
+check that accepts every HDF5 file replaces Sieve's HDF5 reader for all of
+them. If your reader claims a file and then fails on it, Sieve warns and reads
+the file with the next reader in line.
+
+```
+sieve adapter list            # your readers, in the order they are asked
+sieve adapter which FILE      # which reader takes a file, and who else would
+sieve adapter remove mysim    # uninstall
+```
+
+Readers are installed in one folder, which `sieve adapter list` prints
+(`$VISLANG_ADAPTERS` moves it); `add` and `remove` only copy and delete files
+there. Your reader runs with your own
+trust, as any code you install does. `sieve adapter test` checks that `inspect`
+works and that a narrowed read returns the same values as a wider read cut
+down, but not that the values are right. Readers are local for now: a
+remote run reads its files with the readers installed on the remote side.
+
+## Letting an agent write one (`NEEDS_ADAPTER`)
 
 `inspect` returned `NEEDS_ADAPTER`: no installed reader recognizes the file.
 You write a small reader module, and `submit_adapter` tests it against the real
 file. Only a reader that passes is kept, and from then on it serves every file
 with that extension without your help.
 
-## Steps
+### Steps
 
 1. **Identify the format** from the evidence in the handshake: name, extension,
    size, and a hex dump of the head and tail. Magic bytes and embedded strings
@@ -20,7 +63,7 @@ with that extension without your help.
 5. **If it is rejected**, read the violation, fix the module, and submit again.
    Then repeat the original `inspect`.
 
-## The contract
+### The contract
 
 ```python
 FILETYPE = "NetCDF3"                 # short format name
@@ -57,7 +100,7 @@ def read_array(filepath, location):
 - Attribute values must be plain JSON values. Convert numpy scalars with
   `.item()`.
 
-## What the check verifies, and what it cannot
+### What the check verifies, and what it cannot
 
 `submit_adapter` runs the module, calls `inspect` on the real file, checks the
 structure of the result, and reads the first variable to make sure it returns
@@ -73,7 +116,7 @@ It cannot tell whether your metadata is **true**. That part is up to you:
   filename (`name_302x302x302_uint8.raw`), and it refuses a file whose size
   does not match.
 
-## Keep readers inert
+### Keep readers inert
 
 A reader is ordinary Python that runs inside the Sieve server with full access
 to the machine. It is not sandboxed the way specs are. Each time the server
@@ -83,11 +126,11 @@ starts, it loads every saved reader. So a reader must only read:
 - nothing outside `filepath`;
 - no state kept at import time beyond constants.
 
-## After it passes
+### After it passes
 
 The module is saved as `vislang/formats/generated_adapters/<ext>.py` and claims
 files by extension. Submitting a reader for an extension that already has one
-replaces the old one. Installed readers are always tried first, so a generated
+replaces the old one. Sieve's built-in readers are always tried before it, so a generated
 reader never takes over a format that Sieve already reads.
 
 Writers are never generated. A format read through your reader can be saved
