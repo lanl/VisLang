@@ -18,7 +18,7 @@ Sieve is designed to be driven by an AI agent in collaboration with a domain sci
 
 ## Installation
 
-Run Sieve with Python 3.10 or later. 
+Sieve runs on Python 3.10 or later. Install it into a virtual or conda environment of its own; the MCP server and the remote setup below both refer to that environment's path.
 
 ```console
 $ git clone -b Sieve https://github.com/lanl/VisLang.git sieve
@@ -26,25 +26,31 @@ $ cd sieve
 $ pip install -e ".[all]"
 ```
 
-This installs two commands: `sieve`, for the terminal, and `vislang-mcp`, the MCP server for an AI assisted workflow. The  `all` brings in all optional reader and writers (h5py, astropy, pyvista and vtk, netCDF4)
-and the browser viewer (k3d). To install less, name only the extras you need, such as `".[hdf5,vtk]"`. The yt reader, and pygio for GenericIO data come from conda.
+This installs two commands: `sieve`, for the terminal, and `vislang-mcp`, the MCP server for an AI assisted workflow. The `all` extra brings in every optional reader and writer (h5py, astropy, pyvista and vtk, netCDF4) and the browser viewer (k3d). To install less, name only the extras you need, such as `".[hdf5,vtk]"`.
+
+Two readers are installed separately. yt, which opens many simulation formats, comes from PyPI. pygio, for GenericIO data, is built from source and needs a C++ compiler.
+
+```console
+$ pip install yt
+$ pip install git+https://git.cels.anl.gov/hacc/genericio.git
+```
 
 
 ## Usage with MCP
 
-Sieve registered the MCP server with Claude Code.
+Register the MCP server with Claude Code, using the environment Sieve was installed into (`which vislang-mcp` prints the path):
 
 ```console
-$ claude mcp add vislang -- /path/to/env/bin/vislang-mcp
+$ claude mcp add --scope user vislang -- /path/to/env/bin/vislang-mcp
 ```
 
-Any other MCP client can launch `vislang-mcp` the same way. A request can then be described in plain langauge, and Sieve's MCP tools inspects the data, writes the spec in `spec.py`.
-When `inspect` meets a format with no installed library, it returns a `NEEDS_ADAPTER` with the evidence about the file. The agent can also write a custom reader, and Sieve tests it against the data.
-Only a reader that passes is kept, the next time `inspect` meets this format, the custom reader is re-used.
+With `--scope user`, Sieve is available in every project; otherwise the server is registered only for the folder the command ran in. Any other MCP client can launch `vislang-mcp` the same way.
+
+A request can then be described in plain language. The agent inspects the data through Sieve's tools, writes the spec in `spec.py` in the working folder, and runs it, guided by the instructions the server serves alongside its tools. Starting Claude Code from inside the clone adds two things: the clone's `CLAUDE.md`, which holds the agent's working rules, and a guard in `.claude/settings.json` that makes Claude ask before running `salloc` and spending HPC time. The guard needs `jq` on your `PATH`.
 
 ## Usage from the terminal
 
-Anything the agent can do, you can do yourself. The `sieve` command runs on the same engine as the MCP server, and its reports read the same way. A typical sessions may follow three steps: look at the data, check the plan, then run it.
+Sieve works just as well without an agent. The sieve command runs on the same engine as the MCP server, and its reports read the same way. A typical session follows three steps: look at the data, check the plan, then run it.
 
 ```console
 $ sieve inspect /abs/path/simulation.hdf5
@@ -88,7 +94,16 @@ A spec without a sink is a dry run: Sieve reports the plan and the predicted cos
 
 ## Working with remote machines
 
-Sieve connects through your system's `ssh`, so the hosts and aliases in `~/.ssh/config` work unchanged. The remote machine needs its own copy of Sieve. List each host in `.vislang/hosts.json` by name or alias, with the location of that copy:
+Sieve connects through your system's `ssh`, so the hosts and aliases in `~/.ssh/config` work unchanged. The reduction runs next to the data, so the remote machine needs its own copy of Sieve. Install it the same way, with the extras for the formats your data is stored in (`hdf5` is always required):
+
+```console
+$ git clone -b Sieve https://github.com/lanl/VisLang.git ~/sieve
+$ cd ~/sieve && pip install -e ".[hdf5]"
+```
+
+On a cluster, keep this copy on a filesystem the compute nodes share, usually your home directory.
+
+Then tell your local Sieve where that copy lives. Create `.vislang/hosts.json` in the root of your local clone, with one entry per host, by name or ssh alias:
 
 ```json
 {
@@ -99,19 +114,31 @@ Sieve connects through your system's `ssh`, so the hosts and aliases in `~/.ssh/
 }
 ```
 
-If a host needs an interactive login, open a session once:
+Open a session once:
 
 ```console
 $ sieve connect myhost
 ```
 
-A password dialog opens on your screen, and the password goes directly to OpenSSH. It never passes through Sieve, or through the AI agent when you work over MCP. Every later command reuses the session until it expires, or after eight hours by default.
+`connect` also checks that the remote copy is in place and can run. If the host asks for a password, a dialog opens on your screen, and the password goes directly to OpenSSH. It doesn't passes through Sieve, or through the AI agent when you work over MCP. Every later command reuses the session until it expires, after eight hours by default.
 
-On an HPC system, Sieve runs the reduction inside a Slurm allocation that you already hold. If no node is allocated, and Sieve is being used through the MCP, a user will be consulted to allocate a node. Otherwise, if a run reports that there is no allocation, start one and run again:
+### Running on a Slurm cluster
+
+By default, the reduction runs wherever `ssh` lands, which on most clusters is a login node. To run it on a compute node instead, hold an allocation and let Sieve step into it. Start the allocation once:
 
 ```console
 $ ssh myhost 'salloc --no-shell -J vislang -N 1 -p <partition> -t 2:00:00'
 ```
+
+Then set two variables wherever Sieve runs: in your shell for the `sieve` command, or when registering the MCP server.
+
+```console
+$ export VISLANG_SRUN_JOBID=auto VISLANG_SRUN_NAME=vislang
+$ claude mcp add --scope user -e VISLANG_SRUN_JOBID=auto -e VISLANG_SRUN_NAME=vislang \
+    vislang -- /path/to/env/bin/vislang-mcp
+```
+
+Each run then finds the allocation named `vislang` and works inside it, without queueing a job of its own. When no allocation is running, the run stops before anything moves and reports `NEEDS ALLOCATION`. Over MCP, the agent proposes the `salloc` command and waits for your approval.
 
 ## Estimating the job cost
 
@@ -134,16 +161,29 @@ The `provenance` MCP tool reads a record back, and can also return just the spec
 | HDF5 (`.h5`, `.hdf5`, `.hdf`) | ✓ | ✓ | `hdf5` extra |
 | netCDF-4 (`.nc`) | ✓ | ✓ | `hdf5` to read, `netcdf` to write |
 | VTK (`.vti`, `.vts`, `.vtp`, `.vtk`, `.vtkhdf`) | ✓ | ✓ | `vtk` extra |
-| GenericIO (`.gio`) | ✓ | ✓ | pygio, from conda |
+| GenericIO (`.gio`) | ✓ | ✓ | pygio, built from source (see [Installation](#installation)) |
 | NumPy (`.npz`) | ✓ | ✓ | included |
 | FITS (`.fits`, `.fit`, `.fts`) | ✓ | | `fits` extra |
 | Raw binary volumes (`.raw`) | ✓ | | included |
-| Formats readable by yt | ✓ | | yt, from conda |
+| Formats readable by yt | ✓ | | `pip install yt` |
 
 `save` chooses the output format from the file extension; converting between formats only takes a change of extension. If the extension isn't recognized, Sieve keeps the source's format.
 
-The raw-volume reader started as a custom reader that an agent wrote and Sieve verified. Any format that `inspect` doesn't recognize can be added the same way, as described in [Usage with MCP](#usage-with-mcp).
-You can also write a reader yourself: `sieve adapter new <name>` gives you a template to fill in, and `sieve adapter add` installs it ([instructions/writing-adapters.md](instructions/writing-adapters.md)).
+## Adding a format
+
+Sieve reads a file only when it has a reader for its format. To add a format, you write a reader: a single Python file, started from a template.
+
+```console
+$ sieve adapter new mysim               # writes mysim.py
+$ sieve adapter add mysim.py            # installs it
+$ sieve adapter test /data/run1.h5      # inspects a file and checks a small read
+```
+
+The template asks for three methods: one that recognizes your files, one that describes a file without reading its data, and one that returns a variable as an array. For a layout stored inside HDF5, `--base hdf5` builds on Sieve's own HDF5 reader, so only the first two are needed. Your readers are asked before Sieve's own, and each takes only the files it recognizes. `sieve adapter list` and `sieve adapter which <file>` show which reader handles what.
+
+Over MCP, the agent can write the reader for you. When `inspect` meets an unknown format, it returns `NEEDS_ADAPTER` with evidence about the file. The agent writes a reader using a library you already have, and Sieve keeps it only if it reads the actual file. The raw-volume reader began this way.
+
+Readers are local to the machine they are installed on, so a remote run reads its files with the readers of the remote copy. [instructions/writing-adapters.md](instructions/writing-adapters.md) covers both routes in full.
 
 ## Where to read next
 

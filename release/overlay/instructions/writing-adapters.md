@@ -35,13 +35,15 @@ sieve adapter remove mysim    # uninstall
 
 Readers are installed in one folder, which `sieve adapter list` prints
 (`$VISLANG_ADAPTERS` moves it); `add` and `remove` only copy and delete files
-there. Your reader runs with your own
-trust, as any code you install does. `sieve adapter test` checks that `inspect`
-works and that a narrowed read returns the same values as a wider read cut
-down, but not that the values are right. Readers are local for now: a
-remote run reads its files with the readers installed on the remote side.
+there. Your reader runs with your own trust, as any code you install does.
+`sieve adapter test` checks that `inspect` works and that a narrowed read
+returns the same values as a wider read cut down, but not that the values are
+right. Readers are local for now: a remote run reads its files with the readers
+installed on the remote side.
 
 ## Letting an agent write one (`NEEDS_ADAPTER`)
+
+This section is written for the agent.
 
 `inspect` returned `NEEDS_ADAPTER`: no installed reader recognizes the file.
 You write a small reader module, and `submit_adapter` tests it against the real

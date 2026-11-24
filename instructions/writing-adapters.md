@@ -5,6 +5,9 @@
 you are the generator; `submit_adapter` is the deterministic verifier. Trust
 comes from the conformance run against the real file, never from your say-so.
 
+If the scientist would rather write the reader themselves, point them to
+`sieve adapter new <name>`, which gives them a template to fill in.
+
 ## What to do
 
 1. Read the **file evidence** in the handshake (extension, size, hex head/tail).
