@@ -51,6 +51,7 @@ For ParaView, a `.vti`/`.vts`/`.vtp` series also carries each file's timestep as
 """
 
 import os
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -77,38 +78,31 @@ _GIO_DTYPES = {np.dtype(t) for t in
                (np.float32, np.float64, np.int32, np.int64, np.uint16)}
 
 
-# Every writer takes (out, loaded) where `loaded` is the materialized
-# DatasetInfo. It used to be (out, data, attrs), which is enough for the formats
-# that are bags of arrays but not for one that places its data in space: a VTK
-# dataset needs `geometry` and `positions` too, and those live on the same
-# object. DatasetInfo is already the currency every other consumer takes
-# (output/render.py reads exactly this), so there is no new type here.
-#
-# A writer may also carry the provenance record into the file. The record is
-# built before the write (it needs only the resolved path and format) and hung
-# on `loaded.provenance`, because a VTK dataset has to have its field data set
-# BEFORE it is serialized — there is no reopening an XML file to add it. A
-# writer that embeds calls `_embedded(loaded)`; a record left unclaimed falls
-# back to a companion file.
+# Every writer takes (out, cut, stamp): the path, the Cut to write (its arrays,
+# and the geometry and positions that place them), and the Stamp — what this
+# one file carries besides the data. The provenance record is built before the
+# write (it needs only the resolved path and format) because a VTK dataset has
+# to have its field data set BEFORE it is serialized; there is no reopening an
+# XML file to add it. A writer that embeds the record sets `stamp.embedded`; a
+# record left unclaimed falls back to a companion file.
+
+
+@dataclass
+class Stamp:
+    """What one written file carries besides the data."""
+    record: dict | None = None     # the provenance record; None when off
+    time_value: object = None      # the file's timestep, for ParaView
+    embedded: bool = False         # set by a writer that put the record in the file
+
 
 PROV_KEY = "sieve_provenance"
 
 
-def _prov(loaded):
-    """The record to embed, or None when provenance is off or detached."""
-    return getattr(loaded, "provenance", None)
-
-
-def _embedded(loaded):
-    """Record that this artifact carries its record internally."""
-    loaded.provenance_embedded = True
-
-
-def _prov_blob(loaded, ascii=False):
+def _prov_blob(loaded, stamp, ascii=False):
     """(record as YAML text, {"history": line}) for embedding, or (None, {}).
 
     `ascii=True` for containers that refuse anything else (VTK string arrays)."""
-    rec = _prov(loaded)
+    rec = stamp.record
     if rec is None:
         return None, {}
     from vislang.runtime import provenance
@@ -130,8 +124,8 @@ def _history(loaded, rec):
     return f"{line}\n{prior}" if prior else line
 
 
-def _write_npz(out, loaded):
-    blob, _ = _prov_blob(loaded)
+def _write_npz(out, loaded, stamp):
+    blob, _ = _prov_blob(loaded, stamp)
     # Where a grid sits travels as reserved `sieve_*` members (origin + spacing,
     # or every point's position), which the npz reader turns back into
     # geometry — so a cut saved as .npz can be cut again and still land in the
@@ -142,18 +136,18 @@ def _write_npz(out, loaded):
         # A reserved key, skipped by the npz reader so it never surfaces as a
         # variable. np.savez needs arrays, hence the 0-d wrapper.
         extra[PROV_KEY] = np.array(blob)
-        _embedded(loaded)
+        stamp.embedded = True
     np.savez(out, **loaded.data, **extra)
 
 
-def _write_hdf5(out, loaded):
+def _write_hdf5(out, loaded, stamp):
     import h5py
-    blob, flat = _prov_blob(loaded)
+    blob, flat = _prov_blob(loaded, stamp)
     with h5py.File(out, "w") as f:
         for name, arr in loaded.data.items():
             f.create_dataset(name, data=np.asarray(arr))   # "/" -> groups
         if blob is not None:
-            _attach_attrs(f.attrs, blob, flat, out, loaded)
+            _attach_attrs(f.attrs, blob, flat, out, stamp)
 
 
 # HDF5 rejects an attribute much past 64 KiB (the object header message cap),
@@ -163,7 +157,7 @@ def _write_hdf5(out, loaded):
 _ATTR_MAX = 60_000
 
 
-def _attach_attrs(attrs, blob, flat, out, loaded, setter=None):
+def _attach_attrs(attrs, blob, flat, out, stamp, setter=None):
     """Put the record (or, if it is too big, a pointer to its companion file)
     into an attribute set. Only a record that actually fits counts as embedded,
     so an oversized one still gets its companion written by _finish_provenance."""
@@ -173,7 +167,7 @@ def _attach_attrs(attrs, blob, flat, out, loaded, setter=None):
         put(PROV_KEY, provenance.stub_text(out))
     else:
         put(PROV_KEY, blob)
-        _embedded(loaded)
+        stamp.embedded = True
     for k, v in flat.items():
         put(k, v)
 
@@ -189,7 +183,7 @@ pygio.write_genericio(out, cols, meta["scale"], meta["origin"])
 """
 
 
-def _write_genericio(out, loaded):
+def _write_genericio(out, loaded, stamp):
     """One GenericIO file from equal-length 1-D columns. A partitioned source
     (`file#0…#7`, one per MPI rank) collapses to a single unpartitioned file —
     the ranks were a property of the write, not of the data, and pygio reads the
@@ -385,7 +379,7 @@ def _vtk_blocker(loaded, ext):
     return None
 
 
-def _write_vtk(out, loaded):
+def _write_vtk(out, loaded, stamp):
     """Write the result as VTK, choosing the dataset type from the extension.
 
     Grid arrays are raveled Fortran-order because VTK numbers points with x
@@ -437,7 +431,7 @@ def _write_vtk(out, loaded):
     # included, so a spec comment like `# dimensions 302 302 302` would be read
     # as the grid's shape. Free text cannot ride safely there; the companion
     # file takes it.
-    step = getattr(loaded, "time_value", None)
+    step = stamp.time_value
     if step is not None and ext in _PVD_EXTS:
         # ParaView takes a file's time from `TimeValue`. Without it a series is
         # timed 0, 1, 2… by file order, so two series that skip different
@@ -450,11 +444,11 @@ def _write_vtk(out, loaded):
         # Sieve reads the file back in those cells (a viewer just draws it).
         mesh.field_data["sieve_in_cells"] = np.array([1], dtype=np.int8)
 
-    blob, _ = (None, {}) if ext == ".vtk" else _prov_blob(loaded, ascii=True)
+    blob, _ = (None, {}) if ext == ".vtk" else _prov_blob(loaded, stamp, ascii=True)
     if blob is not None:
         mesh.field_data[PROV_KEY] = np.array([blob])
         if ext != ".vtkhdf":
-            _embedded(loaded)    # .vtkhdf claims it only once the attach lands
+            stamp.embedded = True    # .vtkhdf claims it only once the attach lands
 
     if ext == ".vtkhdf":
         # pyvista's save() rejects .vtkhdf for ImageData (it is PolyData-only
@@ -466,12 +460,12 @@ def _write_vtk(out, loaded):
         if not writer.Write():
             raise RuntimeError(f"vtkHDFWriter failed to write {out}")
         if blob is not None:
-            _vtkhdf_attach(out, blob, loaded)
+            _vtkhdf_attach(out, blob, stamp)
         return
     mesh.save(out)
 
 
-def _vtkhdf_attach(out, blob, loaded):
+def _vtkhdf_attach(out, blob, stamp):
     """Write the record into a .vtkhdf after VTK has closed it.
 
     vtkHDFWriter emits no FieldData group at all for ImageData (PolyData is
@@ -489,7 +483,7 @@ def _vtkhdf_attach(out, blob, loaded):
                 del fd[PROV_KEY]
             fd.create_dataset(PROV_KEY, data=np.array([blob],
                                                       dtype=h5py.string_dtype()))
-            _attach_attrs(grp.attrs, blob, {}, out, loaded)
+            _attach_attrs(grp.attrs, blob, {}, out, stamp)
     except Exception:
         pass
 
@@ -530,11 +524,11 @@ def _nc_name(name, taken):
     return out
 
 
-def _write_netcdf4(out, loaded):
+def _write_netcdf4(out, loaded, stamp):
     """Write as netCDF-4: named dimensions, coordinate variables where geometry
     is known, and the provenance record as conventional attributes."""
     from netCDF4 import Dataset
-    blob, flat = _prov_blob(loaded)
+    blob, flat = _prov_blob(loaded, stamp)
     model, _ = _vtk_model(loaded)
     geom = getattr(loaded, "geometry", None) or {}
 
@@ -589,10 +583,10 @@ def _write_netcdf4(out, loaded):
                 var.sieve_source_variable = name    # data, not provenance
 
         if blob is not None:
-            _attach_attrs(None, blob, flat, out, loaded, setter=ds.setncattr)
+            _attach_attrs(None, blob, flat, out, stamp, setter=ds.setncattr)
 
 
-# Writer format key -> the writer. Every entry takes (out, loaded).
+# Writer format key -> the writer. Every entry takes (out, cut, stamp).
 _WRITERS = {"npz": _write_npz, "hdf5": _write_hdf5, "genericio": _write_genericio,
             "vtk": _write_vtk, "netcdf4": _write_netcdf4}
 
@@ -635,42 +629,35 @@ def _resolve(path, source_filetype):
     return fmt, out, False
 
 
-def _begin_provenance(loaded, out, fmt, step=None, degraded_from=None):
-    """Build the record and hang it on `loaded` so the writer can embed it.
-
-    Returns None whenever no run is open — which is what keeps the remote
-    reducer (and any direct library call) from emitting records about transient
-    files."""
+def _stamp(loaded, out, fmt, step=None, degraded_from=None):
+    """The Stamp for writing `loaded` to `out`: its provenance record (None
+    whenever no run is open — which is what keeps the remote reducer, and any
+    direct library call, from emitting records about transient files) and, in
+    a series, its timestep."""
     try:
         from vislang.runtime import provenance
         rec = provenance.record(loaded, out, fmt, step=step,
                                 degraded_from=degraded_from)
-        loaded.provenance = rec
-        loaded.provenance_embedded = False
-        return rec
     except Exception:
-        return None                   # provenance must never break a save
+        rec = None                    # provenance must never break a save
+    return Stamp(record=rec, time_value=step)
 
 
-def _finish_provenance(loaded, out):
+def _finish_provenance(stamp, out):
     """Write a companion file if the writer did not embed the record; return a
     fragment for the save message."""
-    rec = _prov(loaded)
-    if not rec:
+    if not stamp.record:
         return ""
+    if stamp.embedded:
+        return "; provenance in-file"
     try:
         from vislang.runtime import provenance
-        if getattr(loaded, "provenance_embedded", False):
-            return "; provenance in-file"
-        side = provenance.write_sidecar(out, rec)
+        side = provenance.write_sidecar(out, stamp.record)
         # The companion file is dot-prefixed and therefore invisible in `ls`, so
         # the save message has to name it or nobody learns it exists.
         return f"; provenance -> {os.path.basename(side)}" if side else ""
     except Exception:
         return ""
-    finally:
-        loaded.provenance = None
-        loaded.provenance_embedded = False
 
 
 def read_embedded(path):
@@ -718,7 +705,7 @@ def read_embedded(path):
 
 
 def save_loaded(loaded, path):
-    """Write one materialized DatasetInfo to `path`, preserving its format (or
+    """Write one Cut to `path`, preserving its source's format (or
     honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf extension on the
     path). Returns the path."""
     filetype = getattr(loaded, "filetype", None)
@@ -750,9 +737,9 @@ def save_loaded(loaded, path):
                 # why provenance is handled at BOTH exits. A hook placed only
                 # after the writer dispatch would miss the one format that has no
                 # in-file slot at all.
-                _begin_provenance(loaded, out, "genericio")
-                _write_genericio(out, loaded)
-                extra = _finish_provenance(loaded, out)
+                stamp = _stamp(loaded, out, "genericio")
+                _write_genericio(out, loaded, stamp)
+                extra = _finish_provenance(stamp, out)
                 print(f"[save] wrote {len(loaded.data)} array(s) as genericio "
                       f"-> {out}{extra}")
                 return out
@@ -765,9 +752,9 @@ def save_loaded(loaded, path):
         degraded = "GenericIO"
         fmt, out, _ = _resolve(path, "npz")            # degrade, saying why
         note = f" (cannot write GenericIO: {blocker}; wrote npz)"
-    _begin_provenance(loaded, out, fmt, degraded_from=degraded)
-    _WRITERS[fmt](out, loaded)
-    note += _finish_provenance(loaded, out)
+    stamp = _stamp(loaded, out, fmt, degraded_from=degraded)
+    _WRITERS[fmt](out, loaded, stamp)
+    note += _finish_provenance(stamp, out)
     print(f"[save] wrote {len(loaded.data)} array(s) as {fmt} -> {out}{note}")
     return out
 
@@ -827,13 +814,8 @@ def _write_series(per_step, path, fmt, ext, degraded):
         # file lifted out of the folder still carries one. Where it cannot
         # (GenericIO), the folder record below lists the step: a companion file
         # per step would be enumerated by timeseries discovery.
-        _begin_provenance(loaded, step_out, fmt, step=label, degraded_from=degraded)
-        loaded.time_value = label
-        try:
-            _WRITERS[fmt](step_out, loaded)
-        finally:
-            loaded.provenance = None
-            loaded.time_value = None
+        _WRITERS[fmt](step_out, loaded,
+                      _stamp(loaded, step_out, fmt, step=label, degraded_from=degraded))
     # Plus ONE folder-level record, naming every step in and out.
     from vislang.runtime import provenance
     return provenance.write_sidecar(
@@ -956,9 +938,9 @@ def save_tagged(per_tag, path, source_filetype):
     for tag, loaded in per_tag:
         out = os.path.join(root, f"{tag}{ext}")
         with provenance.for_tag(tag):
-            _begin_provenance(loaded, out, fmt, degraded_from=degraded)
-            _WRITERS[fmt](out, loaded)
-            extra = _finish_provenance(loaded, out) or extra
+            stamp = _stamp(loaded, out, fmt, degraded_from=degraded)
+            _WRITERS[fmt](out, loaded, stamp)
+            extra = _finish_provenance(stamp, out) or extra
     pvd = _write_pvd(root, [(None, tag, f"{tag}{ext}") for tag, _ in per_tag], ext)
     if pvd:
         note += f"; ParaView index -> {os.path.basename(pvd)}"

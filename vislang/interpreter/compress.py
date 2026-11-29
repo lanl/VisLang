@@ -13,7 +13,7 @@ def compress(
     Uses an in-memory HDF5 file — no disk I/O.
 
     Args:
-        dataset_info: DatasetInfo object with loaded HDF5 data
+        dataset_info: the Cut read from an HDF5 source
         variables:    List of variable names to compress
         error_bound:  Loss tolerance
                         'absolute': max |original - compressed|
@@ -22,7 +22,7 @@ def compress(
         mode:         'auto' | 'absolute' | 'relative' | 'precision'
 
     Returns:
-        New DatasetInfo with:
+        A new Cut with:
           .data[var]             — decompressed numpy arrays (ready to use)
           .compressed_bytes[var] — raw in-memory HDF5 bytes (ready to write to disk)
           .compression_info      — ratios, errors, methods per variable
@@ -34,7 +34,7 @@ def compress(
             f"SPERR/Zstd filters, so the source must be HDF5 for now; narrow "
             f"with region()/subsample() instead to cut the result down.")
 
-    if not dataset_info.loaded:
+    if not dataset_info.data:
         raise ValueError("compress() needs data read by a spec; there is none here.")
 
     if not isinstance(variables, list):
@@ -183,7 +183,7 @@ def _error_bound_to_psnr(relative_error_bound):
 
 
 def print_compression_summary(dataset_info):
-    if not hasattr(dataset_info, 'compression_info') or not dataset_info.compression_info.get('compressed'):
+    if not (dataset_info.compression_info or {}).get('compressed'):
         print("Dataset is not compressed")
         return
 

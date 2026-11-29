@@ -140,26 +140,6 @@ def detect_positions(variables):
     return None
 
 
-def build_selection_info(dataset_info, variables, selection):
-    """Reproduce the exact selection_info contract shared by every adapter:
-    variables_loaded, dimension_selection, and (when the dataset has particles)
-    total_particles + particles_loaded, plus grid_shape_loaded for 3-D output."""
-    info = {
-        'variables_loaded': variables,
-        'dimension_selection': selection.dimensions,
-    }
-    if selection.total_particles:
-        info['total_particles'] = selection.total_particles
-        for v in variables:
-            if dataset_info.data[v].ndim == 1:
-                info['particles_loaded'] = len(dataset_info.data[v])
-                break
-    first = dataset_info.data[variables[0]]
-    if first.ndim == 3:
-        info['grid_shape_loaded'] = first.shape
-    return info
-
-
 # ---------------------------------------------------------------------------
 # HDF5
 # ---------------------------------------------------------------------------

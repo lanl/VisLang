@@ -1104,7 +1104,7 @@ def _lower(info, middle, steps, label=None):
         echo = {}
         if ranges:
             echo["grid_ranges"] = [(r.start, r.stop, r.step) for r in ranges]
-        narrowing = Narrowing(grid_ranges=ranges, dimensions=echo,
+        narrowing = Narrowing(grid_ranges=ranges,
                               positions=getattr(info, "positions", None))
     else:
         total = (info.dimensions or {}).get("particles", 0)
@@ -1122,7 +1122,6 @@ def _lower(info, middle, steps, label=None):
         echo["project"] = keep
     if post_ops:
         echo["post_ops"] = [type(op).__name__ for op in post_ops]
-    narrowing.dimensions = echo
 
     # Static check against the FULL schema (a threshold may read a var outside
     # the projection), before any bulk read.

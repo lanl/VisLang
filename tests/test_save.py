@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.interpreter.cut import Cut
 from vislang.dsl.forms import source, threshold, timesteps, save
 from vislang.interpreter.planner import plan_pipeline
 from vislang.formats.inspect import inspect_file
@@ -41,11 +41,8 @@ def skip(name, why):
 
 
 def loaded_info(filetype, data, attrs=None):
-    """A materialized DatasetInfo standing in for a planner result."""
-    info = DatasetInfo("src", filetype, list(data), attributes=attrs or {})
-    info.data = data
-    info.loaded = True
-    return info
+    """A Cut standing in for a planner result."""
+    return Cut("src", filetype, data, list(data), attributes=attrs or {})
 
 
 PHYS = {"phys_scale": [64.0, 64.0, 64.0], "phys_origin": [0.0, 0.0, 0.0]}
@@ -61,7 +58,8 @@ def particles(n=100, offset=0.0):
 
 def make_gio(path, n=100, offset=0.0):
     """Write a synthetic GenericIO snapshot with the writer under test."""
-    save_mod._write_genericio(path, loaded_info("GenericIO", particles(n, offset), PHYS))
+    save_mod._write_genericio(path, loaded_info("GenericIO", particles(n, offset), PHYS),
+                              save_mod.Stamp())
     return path
 
 

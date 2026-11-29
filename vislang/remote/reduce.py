@@ -10,7 +10,7 @@ Instead of downloading the whole file and narrowing locally, we:
      `vislang_exec.py` on the remote — which runs the SAME interpreter next to
      the data and writes a small reduced .npz,
   4. pull that back, register the new extents in the catalog, and assemble a
-     loaded DatasetInfo for the local suffix (compress/sink).
+     Cut for the local suffix (compress/sink).
 
 Execution model (v1): the reducer is invoked as a plain
 `python vislang_exec.py` on the remote — no container. That assumes the VisLang
@@ -58,6 +58,7 @@ import numpy as np
 import vislang.runtime.timing as timing        # per-phase seconds/bytes -> timings.jsonl
 import vislang.runtime.provenance as provenance  # the derivation record -> the artifact
 from vislang.interpreter.approval import Approval
+from vislang.interpreter.cut import Cut
 from vislang.formats.dataset_info import (DatasetInfo, GEOMETRY_KEY, decode_geometry,
                                           encode_geometry, geometry_from_arrays,
                                           geometry_from_descriptor)
@@ -814,20 +815,16 @@ def _allocation_gate(conn, host, steps, without_allocation=False):
             raise AllocationHold(alloc["reason"], recommended_salloc(host), steps)
 
 
-def _remote_info(src, schema, variables, data, extra_attrs):
-    """The loaded DatasetInfo for the local suffix, from a remote schema and
-    assembled arrays. The source's own attributes ride along: a
-    format-preserving save needs them (GenericIO's phys_scale/phys_origin live
-    there), and dropping them would make a remote round-trip silently lossier
-    than a local one."""
-    info = DatasetInfo(src.uri, schema.get("filetype", "remote"), variables,
-                       dimensions=schema.get("dimensions") or {},
-                       attributes={**(schema.get("attributes") or {}),
-                                   "remote_reduced": True, **extra_attrs})
-    info.positions = tuple(schema["positions"]) if schema.get("positions") else None
-    info.data = {v: data[v] for v in data}
-    info.loaded = True
-    return info
+def _remote_cut(uri, schema, variables, data, geometry, extra_attrs=None):
+    """The Cut for the local suffix, from a remote schema and assembled arrays.
+    The source's own attributes ride along: a format-preserving save needs them
+    (GenericIO's phys_scale/phys_origin live there), and dropping them would
+    make a remote round-trip silently lossier than a local one."""
+    return Cut(uri, schema.get("filetype", "remote"), dict(data), list(variables),
+               positions=tuple(schema["positions"]) if schema.get("positions") else None,
+               geometry=geometry,
+               attributes={**(schema.get("attributes") or {}),
+                           "remote_reduced": True, **(extra_attrs or {})})
 
 
 def remote_reduce_tags(src, middle, approval=None):
@@ -953,10 +950,7 @@ def remote_reduce_tags(src, middle, approval=None):
         data = {v: a for v, a in {**have[t], **fetched[t]}.items() if v != GEOMETRY_KEY}
         order = want if want is not None else list(data)
         variables = [v for v in order if v in data]
-        loaded = _remote_info(src, schema, variables, data, {"source_id": sid})
-        loaded.geometry = geometry
-        loaded.selection_info = {"variables_loaded": variables,
-                                 "dimension_selection": keys[t], "site": "remote"}
+        loaded = _remote_cut(src.uri, schema, variables, data, geometry, {"source_id": sid})
         notes = []
         _, boxes = _boxes_at(info_s, prefixes[t], None, notes, tag=t)
         steps += notes
@@ -1120,7 +1114,7 @@ def folder_cache_share(src, middle, files):
 
 def remote_reduce(src, middle, approval=None):
     """Run the narrowing prefix of `middle` on the remote host of src.uri.
-    Returns (loaded DatasetInfo, steps, CostEstimate|None). Raises
+    Returns (Cut, steps, CostEstimate|None). Raises
     RemoteUnavailable to make the planner fall back, BudgetHold when the
     estimated wire transfer is over budget and not approved (approval.py), or a
     real error for a broken spec."""
@@ -1237,26 +1231,13 @@ def remote_reduce(src, middle, approval=None):
     if schema is None:
         raise RemoteUnavailable("no schema for cached-only assembly")   # defensive
 
-    # --- assemble the loaded DatasetInfo for the local suffix -----------------
+    # --- assemble the Cut for the local suffix -----------------------------
     geometry = _geometry_in(have)
     data = {v: a for v, a in have.items() if v != GEOMETRY_KEY}
     data.update(fetched)
     order = want if want is not None else list(data)
     variables = [v for v in order if v in data]
-    # The source's own attributes ride along: a format-preserving save needs them
-    # (GenericIO's phys_scale/phys_origin live there), and dropping them would
-    # make a remote round-trip silently lossier than a local one.
-    info = DatasetInfo(src.uri, schema.get("filetype", "remote"), variables,
-                       dimensions=schema.get("dimensions") or {},
-                       attributes={**(schema.get("attributes") or {}),
-                                   "remote_reduced": True, "source_id": sid})
-    info.positions = tuple(schema["positions"]) if schema.get("positions") else None
-    info.data = {v: data[v] for v in data}
-    info.loaded = True
-    info.geometry = geometry
-    info.selection_info = {"variables_loaded": variables,
-                           "dimension_selection": key,
-                           "site": "remote"}
+    info = _remote_cut(src.uri, schema, variables, data, geometry, {"source_id": sid})
     total = sum(a.nbytes for a in data.values())
     timing.note(result_bytes=int(total), fetched_vars=len(fetched))
     _note_remote_provenance(schema, prefix,
@@ -1827,14 +1808,8 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
         geom = have[(label, t)].get(GEOMETRY_KEY)
         if geom is None:
             geom = fetched.get((label, t, GEOMETRY_KEY))
-        loaded = DatasetInfo(f"{src.uri}#{label}", schema.get("filetype", "remote"),
-                             list(project), dimensions=schema.get("dimensions") or {},
-                             attributes={**(schema.get("attributes") or {}),
-                                         "remote_reduced": True})
-        loaded.positions = tuple(schema["positions"]) if schema.get("positions") else None
-        loaded.data = data
-        loaded.loaded = True
-        loaded.geometry = None if geom is None else decode_geometry(geom)
+        loaded = _remote_cut(f"{src.uri}#{label}", schema, project, data,
+                             None if geom is None else decode_geometry(geom))
         for c in compresses:                            # compress is a LOCAL suffix (lossy; keep extents raw)
             loaded = _compress(loaded, list(c.variables), c.error_bound, c.mode)
         per_tag[t].append((label, loaded))

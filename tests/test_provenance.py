@@ -772,9 +772,9 @@ def test_parent_link():
     # A GenericIO parent keeps its record beside the file, not in it; the
     # link must still be found.
     import vislang.output.save as save_mod
-    loaded = DatasetInfo("p", "GenericIO", ["x", "y", "z"])
-    loaded.data = {c: np.arange(100, dtype=np.float32) for c in "xyz"}
-    loaded.attributes = {"phys_scale": [1.0, 1.0, 1.0]}
+    from vislang.interpreter.cut import Cut
+    loaded = Cut("p", "GenericIO", {c: np.arange(100, dtype=np.float32) for c in "xyz"},
+                 ["x", "y", "z"], attributes={"phys_scale": [1.0, 1.0, 1.0]})
     if save_mod._genericio_blocker(loaded) is not None:
         skip("gio_parent_link", save_mod._genericio_blocker(loaded))
         return

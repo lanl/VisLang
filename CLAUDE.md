@@ -155,7 +155,8 @@ the rule that layer owns — read those first when working inside a folder.
   `_plan_remote` / `_plan_local`, inspect → `validate_narrowing` static check →
   classify/lower forms → fuse into one `Narrowing` → `materialize` → compress →
   sink), `narrowing.py` (selection primitives), `load.py` (universal
-  load/materialize), `compress.py`, `estimate.py`, `explain.py`.
+  load/materialize → a `Cut`, `cut.py`: the arrays read and where they sit,
+  which every sink takes), `compress.py`, `estimate.py`, `explain.py`.
 - **Formats** — `vislang/formats/`: `schema.py` is the whole reader
   interface — a reader's `inspect` returns a `Schema` (its `Variable`s, grid
   shape or row count, geometry, attributes) and its `read_part` is handed a

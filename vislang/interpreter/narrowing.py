@@ -224,16 +224,15 @@ class Narrowing:
     planner lowered from the spec: RowMask / RowSample / VoxelMask / Coarsen,
     applied by materialize in written order after the read. `project` names the
     output variables (None = all); the read-set is project ∪ whatever post_ops
-    need. `dimensions` is a free-form echo for selection_info.
+    need.
     """
 
     def __init__(self, *, grid_ranges=None, particle_index=None, post_ops=(),
-                 project=None, dimensions=None, total_particles=0, positions=None):
+                 project=None, total_particles=0, positions=None):
         self.grid_ranges = grid_ranges          # list[AxisRange] (len == ndim) or None
         self.particle_index = particle_index     # slice | np.ndarray | None
         self.post_ops = tuple(post_ops)            # ordered RowMask|RowSample|VoxelMask|Coarsen
         self.project = tuple(project) if project is not None else None  # output vars
-        self.dimensions = dimensions or {}        # echo for selection_info
         self.total_particles = total_particles or 0
         self.positions = positions
 

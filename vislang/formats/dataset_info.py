@@ -467,7 +467,9 @@ def _bound(v):
 
 
 class DatasetInfo:
-    """Container for dataset metadata and optionally loaded data."""
+    """What the pipeline knows about one source before reading it: the
+    reader's Schema of it, plus the coordinate variables inspect resolved.
+    Reading it produces a Cut (interpreter/cut.py)."""
     
     def __init__(self, filepath, filetype, variables, dimensions=None, attributes=None,
                  itemsizes=None):
@@ -512,9 +514,9 @@ class DatasetInfo:
         # missing origin to (0,0,0) itself, because index space IS a real
         # vtkImageData; it may not claim the source said so.
         #
-        # materialize() rewrites this to track the narrowing it applied, so a
-        # cropped block reports where in the source it came from. That record is
-        # what makes save(..., '.vti') land in the right place.
+        # materialize() cuts this with the narrowing it applied, so a Cut
+        # reports where in the source it came from. That record is what makes
+        # save(..., '.vti') land in the right place.
         self.geometry = None
 
         # False only for a stand-in built from a schema that predates geometry
@@ -527,10 +529,6 @@ class DatasetInfo:
         # simply its name (an HDF5 dataset path, a FITS HDU and column).
         self.variable_locations = {}
 
-        # Data (populated by load)
-        self.data = {}  # {variable_name: numpy_array}
-        self.loaded = False
-        self.selection_info = {}
 
     @classmethod
     def from_schema(cls, filepath, filetype, schema):
@@ -602,21 +600,6 @@ class DatasetInfo:
         if region_line:
             output.append(f"\nregion() coordinates: {region_line}")
 
-        # Show loaded data if present
-        if self.loaded:
-            output.append(f"\n{'='*50}")
-            output.append(f"LOADED DATA:")
-            output.append(f"\nLoaded Variables ({len(self.data)}):")
-            for var, arr in self.data.items():
-                output.append(f"  - {var}: shape={arr.shape}, dtype={arr.dtype}")
-            
-            if self.selection_info:
-                output.append(f"\nSelection Applied:")
-                for key, val in self.selection_info.items():
-                    output.append(f"  - {key}: {val}")
-        else:
-            output.append(f"\n[Data not read — a spec's save() or render() reads it]")
-        
         if self.attributes:
             output.append(f"\nAttributes:")
             for attr, value in self.attributes.items():

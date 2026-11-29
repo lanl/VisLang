@@ -1,4 +1,4 @@
-"""Materialize a dataset under a Narrowing.
+"""Materialize a dataset under a Narrowing, into a Cut.
 
 Two entry points share one read core:
   - `materialize(info, narrowing)` — the interpreter's path. Reads under a
@@ -27,28 +27,26 @@ import os
 import numpy as np
 
 from vislang.formats.adapters import (get_adapter_for_info, _resolve_variables,
-                                     build_selection_info, adapter_capabilities)
+                                     adapter_capabilities)
 from vislang.formats.dataset_info import (cell_placement, narrowed_geometry,
                                           coarsened_geometry)
 from vislang.formats.schema import ReadRequest
+from vislang.interpreter.cut import Cut
 from vislang.interpreter.narrowing import (AxisRange, row_mask_from,
                        voxel_mask_from, post_op_read_vars, sampling_rng, block_reduce,
                        RowMask, RowSample, VoxelMask, Coarsen)
 
 
 def materialize(dataset_info, narrowing):
-    """Read `dataset_info` under a (planner-built) Narrowing."""
-    loaded = copy.deepcopy(dataset_info)
-    variables, extra = _read_set(loaded, narrowing)
-    streamed = _read_coarsened(loaded, variables + extra, narrowing)
+    """The Cut that `narrowing` takes from the source `dataset_info` describes."""
+    variables, extra = _read_set(dataset_info, narrowing)
+    streamed = _read_coarsened(dataset_info, variables + extra, narrowing)
     if streamed is None:
-        loaded.data.update(_read(loaded, variables + extra, narrowing.read_request()))
-        done = 0
+        data, done = _read(dataset_info, variables + extra, narrowing.read_request()), 0
     else:
         data, done = streamed
-        loaded.data.update(data)
-    loaded.geometry = _source_geometry(dataset_info)
-    return _settle(loaded, narrowing, variables, extra, done=done)
+    return _settle(dataset_info, data, _source_geometry(dataset_info), narrowing,
+                   variables, extra, done=done)
 
 
 def _slab_mb():
@@ -162,15 +160,14 @@ def materialize_boxes(dataset_info, narrowings):
     geometry = _source_geometry(dataset_info)        # read once, cut per box
     out = []
     for narrowing, (variables, extra) in zip(narrowings, sets):
-        loaded = copy.deepcopy(dataset_info)
-        loaded.geometry = geometry
+        data = {}
         for var in variables + extra:
             arr = base[var]
             if arr.ndim == 3:
                 # Always a copy: a threshold NaN-masks a grid in place.
                 arr = np.array(arr[narrowing.read_request().box])
-            loaded.data[var] = arr
-        out.append(_settle(loaded, narrowing, variables, extra))
+            data[var] = arr
+        out.append(_settle(dataset_info, data, geometry, narrowing, variables, extra))
     return out
 
 
@@ -190,20 +187,20 @@ def _same_pushdown(narrowings):
     return True
 
 
-def _read_set(loaded, narrowing):
+def _read_set(info, narrowing):
     """(output variables, mask-only extras) a narrowing reads."""
     # Output variables: the planner's projection, else everything listed.
     if getattr(narrowing, 'project', None) is not None:
-        variables = _resolve_variables(loaded, list(narrowing.project))
+        variables = _resolve_variables(info, list(narrowing.project))
     else:
-        variables = _resolve_variables(loaded, None)
-    positions = getattr(loaded, 'positions', None) or ()
+        variables = _resolve_variables(info, None)
+    positions = info.positions or ()
 
     # Read-set = output ∪ mask needs. A bbox/threshold may test a variable the
     # user didn't keep — read it too, then drop it after masking.
     needed = post_op_read_vars(getattr(narrowing, 'post_ops', ()), positions)
     extra = sorted(needed - set(variables))
-    missing = [v for v in extra if v not in loaded.variables]
+    missing = [v for v in extra if v not in info.variables]
     if missing:
         raise ValueError(f"threshold/region needs variable(s) {missing} "
                          f"not present in this dataset")
@@ -219,30 +216,27 @@ def _read(info, read_vars, request):
             for var, arr in reader.read_parts(info.filepath, locations, request).items()}
 
 
-def _settle(loaded, narrowing, variables, extra, done=0):
-    """Apply the computed cuts (all but the first `done`, which a slab read
-    already applied) and finish the result's metadata."""
-    positions = getattr(loaded, 'positions', None) or ()
-    # Computed cuts, in the order the spec wrote them.
-    post_ops = getattr(narrowing, 'post_ops', ())
-    _apply_post_ops(loaded.data, post_ops[done:], positions)
+def _settle(info, data, geometry, narrowing, variables, extra, done=0):
+    """The Cut: `data` (read from the source `info` describes) after the
+    computed cuts — all but the first `done`, which a slab read already
+    applied — with `geometry`, the source's, cut to match."""
+    positions = info.positions or ()
+    post_ops = narrowing.post_ops
+    _apply_post_ops(data, post_ops[done:], positions)     # in the order the spec wrote them
 
     for v in extra:                       # drop mask-only vars, but keep coords (render needs them)
         if v not in positions:
-            loaded.data.pop(v, None)
+            data.pop(v, None)
 
-    loaded.loaded = True
-    loaded.variables = variables
-    loaded.selection_info = build_selection_info(loaded, variables, narrowing)
     # Track where the block we just read sits in the source. Without this a
     # cropped grid would be written out at the source's origin and land in the
     # wrong place in world space — and two timesteps' ROIs would not align.
-    loaded.geometry = narrowed_geometry(getattr(loaded, 'geometry', None),
-                                        getattr(narrowing, 'grid_ranges', None))
+    geometry = narrowed_geometry(geometry, narrowing.grid_ranges)
     for op in post_ops:                   # a block's value sits at the block's centre
         if isinstance(op, Coarsen):
-            loaded.geometry = coarsened_geometry(loaded.geometry, op.factors)
-    return loaded
+            geometry = coarsened_geometry(geometry, op.factors)
+    return Cut(info.filepath, info.filetype, data, variables, positions=info.positions,
+               geometry=geometry, attributes=copy.deepcopy(info.attributes))
 
 
 # ---------------------------------------------------------------------------

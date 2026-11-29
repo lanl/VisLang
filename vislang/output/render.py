@@ -154,7 +154,7 @@ def url():
 # The render entry point used by the MCP render() verb
 # ---------------------------------------------------------------------------
 def render_volume(dataset_info, cmap=None, opacity=None):
-    """Render every 3-D field in a loaded DatasetInfo as a k3d volume and serve
+    """Render every 3-D field in a Cut as a k3d volume and serve
     it. Returns the viewer URL.
 
     cmap:    None -> cycle the default colormaps (one per field); 'green' ->
@@ -163,7 +163,7 @@ def render_volume(dataset_info, cmap=None, opacity=None):
     opacity: override the transfer function (k3d flat [t,a,...]); default
              _OPACITY_FN.
     """
-    if not dataset_info.loaded or not dataset_info.data:
+    if not dataset_info.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data
@@ -234,7 +234,7 @@ def render_points(dataset_info, cmap=None, opacity=None):
     Coordinate variables come from dataset_info.positions (resolved by inspect);
     override at inspect with inspect(path, positions=('x','y','z')).
     """
-    if not dataset_info.loaded or not dataset_info.data:
+    if not dataset_info.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data
@@ -347,7 +347,7 @@ def render(dataset_info, cmap=None, opacity=None):
     Particle coordinates come from info.positions (resolved by inspect); override
     with inspect(path, positions=('x','y','z')).
     """
-    if not dataset_info.loaded or not dataset_info.data:
+    if not dataset_info.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data

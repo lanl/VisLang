@@ -24,6 +24,7 @@ from vislang.formats.dataset_info import (DatasetInfo, uniform_geometry,
                                           geometry_from_edges, narrowed_geometry)
 from vislang.interpreter.narrowing import AxisRange
 from vislang.formats.schema import EVERYTHING
+from vislang.interpreter.cut import Cut
 from vislang.output import save as save_mod
 
 TMP = tempfile.mkdtemp(prefix="vislang_vtk_test_")
@@ -53,12 +54,7 @@ def have_pyvista():
 def grid_info(shape=(3, 4, 5), geometry=None, filetype="HDF5"):
     """A materialized grid result."""
     data = {"rho": np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)}
-    info = DatasetInfo("src", filetype, list(data))
-    info.dimensions = {"grid": tuple(shape)}
-    info.data = data
-    info.loaded = True
-    info.geometry = geometry
-    return info
+    return Cut("src", filetype, data, list(data), geometry=geometry)
 
 
 def point_info(n=6, filetype="GenericIO"):
@@ -67,12 +63,7 @@ def point_info(n=6, filetype="GenericIO"):
             "y": np.linspace(5.0, 0.0, n, dtype=np.float32),
             "z": np.zeros(n, dtype=np.float32),
             "rho": np.arange(n, dtype=np.float32)}
-    info = DatasetInfo("src", filetype, list(data))
-    info.dimensions = {"particles": n}
-    info.data = data
-    info.loaded = True
-    info.positions = ("x", "y", "z")
-    return info
+    return Cut("src", filetype, data, list(data), positions=("x", "y", "z"))
 
 
 # ---------------------------------------------------------------------------
@@ -217,10 +208,8 @@ def test_roi_alignment():
 
     # A source grid with a real world position, narrowed the way a spec would:
     # region(x=(2,8)) + subsample(x=2).
-    src = grid_info((10, 10, 10), uniform_geometry((100.0, 200.0, 300.0),
-                                                   (2.0, 2.0, 2.0)))
-    src.loaded = False
-    src.data = {}
+    src = DatasetInfo("src", "HDF5", ["rho"], dimensions={"grid": (10, 10, 10)})
+    src.geometry = uniform_geometry((100.0, 200.0, 300.0), (2.0, 2.0, 2.0))
     full = np.arange(1000, dtype=np.float32).reshape(10, 10, 10)
 
     class _Stub:
@@ -236,7 +225,7 @@ def test_roi_alignment():
     try:
         narrowing = Narrowing(grid_ranges=[AxisRange(2, 8, 2), AxisRange(None, None, 1),
                                            AxisRange(None, None, 1)],
-                              project=("rho",), dimensions={"grid": (10, 10, 10)})
+                              project=("rho",))
         loaded = materialize(src, narrowing)
     finally:
         load_mod.get_adapter_for_info = real
