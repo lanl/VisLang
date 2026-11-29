@@ -523,12 +523,6 @@ class DatasetInfo:
         # it. Every inspect of a real file leaves this True.
         self.geometry_known = True
 
-        # Pending narrowing recorded by subset() (metadata only, applied by load).
-        # Projection trims `variables` directly; only the slice policy needs a
-        # field, since "stride to 64 cells" is a how-to-read directive, not a
-        # removable field.
-        self.selected_dimensions = None  # e.g. {'grid': 64} or {'particles': 0.1}
-
         # Data (populated by load)
         self.data = {}  # {variable_name: numpy_array}
         self.loaded = False
@@ -587,11 +581,6 @@ class DatasetInfo:
         if region_line:
             output.append(f"\nregion() coordinates: {region_line}")
 
-        if self.selected_dimensions:
-            output.append(f"\nPending dimension selection (applied by load):")
-            for dim, sel in self.selected_dimensions.items():
-                output.append(f"  - {dim}: {sel}")
-
         # Show loaded data if present
         if self.loaded:
             output.append(f"\n{'='*50}")
@@ -605,7 +594,7 @@ class DatasetInfo:
                 for key, val in self.selection_info.items():
                     output.append(f"  - {key}: {val}")
         else:
-            output.append(f"\n[Data not loaded - call load() to populate]")
+            output.append(f"\n[Data not read — a spec's save() or render() reads it]")
         
         if self.attributes:
             output.append(f"\nAttributes:")

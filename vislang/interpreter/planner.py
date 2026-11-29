@@ -54,7 +54,7 @@ from vislang.output.render import render as _render
 from vislang.formats.adapters import adapter_capabilities
 from vislang.interpreter.narrowing import (Narrowing, AxisRange, Predicate, BBox,
                        RowMask, RowSample, VoxelMask, Coarsen,
-                       narrowing_from_dimensions, validate_narrowing)
+                       sample_rows, validate_narrowing)
 
 _REMOTE = re.compile(r"^[a-z][a-z0-9+.-]*://|^[^/\s]+@[^/\s]+:")   # scheme:// or user@host:
 _AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
@@ -1108,13 +1108,13 @@ def _lower(info, middle, steps, label=None):
                               positions=getattr(info, "positions", None))
     else:
         total = (info.dimensions or {}).get("particles", 0)
-        dims = None
+        echo, rows = {}, None
         if pushdown_subsample is not None:
             f = pushdown_subsample.uniform
-            dims = {"particles": slice(None, None, f) if isinstance(f, int) else f}
-        narrowing = narrowing_from_dimensions(dims, total,
-                                              getattr(info, "positions", None))
-        echo = dict(narrowing.dimensions or {})
+            echo["particles"] = slice(None, None, f) if isinstance(f, int) else f
+            rows = sample_rows(f, total) if total else None
+        narrowing = Narrowing(particle_index=rows, total_particles=total,
+                              positions=getattr(info, "positions", None))
 
     narrowing.post_ops = tuple(post_ops)
     narrowing.project = tuple(keep) if keep is not None else None

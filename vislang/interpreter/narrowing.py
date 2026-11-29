@@ -14,10 +14,6 @@ Two layers, matching the interpreter's two-axis form taxonomy:
   value predicates), `RowSample` (a subsample demoted because a computed cut
   preceded it in the spec — pushing it down would silently reorder), and
   `VoxelMask` (grid value threshold, NaN-fill so the cube keeps its shape).
-
-It stays backward compatible: `narrowing_from_dimensions` rebuilds the exact
-old behavior from a legacy `selected_dimensions` dict, so `load()` reads
-byte-identically to before.
 """
 
 import os
@@ -210,48 +206,14 @@ def reset_sampling(seed=None):
     return sampling_seed()
 
 
-# ---------------------------------------------------------------------------
-# Legacy dict -> indices (verbatim from the old adapters.Selection helpers, so
-# the back-compat path reproduces prior reads exactly)
-# ---------------------------------------------------------------------------
-def _get_particle_indices(dimensions, total_particles):
-    """Convert a 'particles' dimension selection to indices.
-    Returns None (load all), a slice, or a numpy array of indices."""
-    if dimensions is None or 'particles' not in dimensions:
-        return None
-    selection = dimensions['particles']
-    if isinstance(selection, slice):
-        return selection
-    elif isinstance(selection, float):
-        if not 0 < selection <= 1:
-            raise ValueError(f"Float selection must be between 0 and 1, got {selection}")
-        n_select = int(total_particles * selection)
-        return sampling_rng().choice(total_particles, size=n_select, replace=False)
-    elif isinstance(selection, int):
-        if selection > total_particles:
-            raise ValueError(f"Cannot select {selection} particles from {total_particles}")
-        return sampling_rng().choice(total_particles, size=selection, replace=False)
-    else:
-        raise ValueError(f"Invalid dimension selection type: {type(selection)}")
-
-
-def _get_grid_step(dimensions, axis_size):
-    """Convert a 'grid' dimension selection to a per-axis stride (int)."""
-    if dimensions is None or 'grid' not in dimensions:
-        return 1
-    selection = dimensions['grid']
-    if isinstance(selection, float):
-        if not 0 < selection <= 1:
-            raise ValueError(f"Float grid selection must be between 0 and 1, got {selection}")
-        return max(1, int(round(1 / selection)))
-    elif isinstance(selection, int):
-        if selection <= 0:
-            raise ValueError(f"Grid resolution must be positive, got {selection}")
-        return max(1, axis_size // selection)
-    elif isinstance(selection, slice):
-        return selection.step or 1
-    else:
-        raise ValueError(f"Invalid grid selection type: {type(selection)}")
+def sample_rows(factor, total):
+    """Which of `total` rows a subsample keeps: every `factor`-th row for an
+    int, or a seeded random draw of that fraction of them for a float."""
+    if isinstance(factor, int):
+        return slice(None, None, factor)
+    if not 0 < factor <= 1:
+        raise ValueError(f"subsample fraction must be in (0, 1], got {factor}")
+    return sampling_rng().choice(total, size=int(total * factor), replace=False)
 
 
 # ---------------------------------------------------------------------------
@@ -263,55 +225,31 @@ class Narrowing:
     `indexer(ndim, leading_len)` returns a numpy index object (or TAKE_ALL) for
     grid crop+stride and particle subsample — the part expressible as a basic
     index (the pushdown layer). `post_ops` is the ordered computed layer the
-    planner lowered from the spec: RowMask / RowSample / VoxelMask, applied by
-    materialize in written order after the read. `project` names the output
-    variables (None = all); the read-set is project ∪ whatever post_ops need.
-    `bbox`/`predicates` remain for the legacy row-mask path (subset()/load()).
-    `dimensions` is a free-form echo for selection_info.
+    planner lowered from the spec: RowMask / RowSample / VoxelMask / Coarsen,
+    applied by materialize in written order after the read. `project` names the
+    output variables (None = all); the read-set is project ∪ whatever post_ops
+    need. `dimensions` is a free-form echo for selection_info.
     """
 
-    def __init__(self, *, grid_ranges=None, particle_index=None, bbox=None,
-                 predicates=(), post_ops=(), project=None, dimensions=None,
-                 total_particles=0, positions=None):
+    def __init__(self, *, grid_ranges=None, particle_index=None, post_ops=(),
+                 project=None, dimensions=None, total_particles=0, positions=None):
         self.grid_ranges = grid_ranges          # list[AxisRange] (len == ndim) or None
         self.particle_index = particle_index     # slice | np.ndarray | None
-        self.bbox = bbox                          # BBox or None  (legacy mask path)
-        self.predicates = tuple(predicates)       # tuple[Predicate]  (legacy mask path)
-        self.post_ops = tuple(post_ops)            # ordered RowMask|RowSample|VoxelMask
+        self.post_ops = tuple(post_ops)            # ordered RowMask|RowSample|VoxelMask|Coarsen
         self.project = tuple(project) if project is not None else None  # output vars
         self.dimensions = dimensions or {}        # echo for selection_info
         self.total_particles = total_particles or 0
         self.positions = positions
 
     def indexer(self, ndim, leading_len):
-        # NEW: per-axis grid crop + stride (region / per-axis subsample).
+        # Per-axis grid crop + stride (region / per-axis subsample).
         if ndim == 3 and self.grid_ranges:
             return tuple(r.to_slice() for r in self.grid_ranges)
-        # LEGACY: modality-wide grid stride from the dimensions dict.
-        if ndim == 3 and self.dimensions and 'grid' in self.dimensions:
-            step = _get_grid_step(self.dimensions, leading_len)
-            if step <= 1:
-                return TAKE_ALL
-            s = slice(None, None, step)
-            return (s, s, s)
         # Particle / table rows: same index for every aligned variable.
         if (ndim in (1, 2) and self.particle_index is not None
                 and self.total_particles and leading_len == self.total_particles):
             return self.particle_index if ndim == 1 else (self.particle_index, slice(None))
         return TAKE_ALL
-
-    @property
-    def has_row_mask(self):
-        return self.bbox is not None or bool(self.predicates)
-
-
-def narrowing_from_dimensions(dimensions, total_particles, positions=None):
-    """Back-compat builder: a Narrowing equivalent to the old Selection built
-    from a legacy `selected_dimensions` dict. Keeps load() byte-identical."""
-    total = total_particles or 0
-    pidx = _get_particle_indices(dimensions, total) if total else None
-    return Narrowing(grid_ranges=None, particle_index=pidx, dimensions=dimensions,
-                     total_particles=total, positions=positions)
 
 
 # ---------------------------------------------------------------------------
@@ -343,11 +281,6 @@ def row_mask_from(bbox, predicates, data, positions):
         m = _OP_FN[p.op](np.asarray(data[p.var]), p.value)
         mask = m if mask is None else (mask & m)
     return mask
-
-
-def build_row_mask(narrowing, data, positions):
-    """Legacy entry point: mask from the Narrowing's own bbox/predicates."""
-    return row_mask_from(narrowing.bbox, narrowing.predicates, data, positions)
 
 
 def voxel_mask_from(predicates, data):
@@ -384,7 +317,7 @@ def post_op_read_vars(post_ops, positions):
 # ---------------------------------------------------------------------------
 def validate_narrowing(info, n):
     """Validate a planner-built Narrowing against an inspected schema. Raises a
-    clear error before any data is read. Generalizes _validate_dimension_selection.
+    clear error before any data is read.
 
     NOTE: `info` must carry the FULL inspected variable list (pre-projection) —
     a threshold/bbox may reference a variable outside `project` (read for the
@@ -430,12 +363,6 @@ def validate_narrowing(info, n):
             if p.op not in _OPS:
                 raise ValueError(f"{where} operator {p.op!r} invalid; one of {list(_OPS)}")
 
-    # Legacy mask path (subset()/load()) still sets these directly.
-    if n.bbox is not None:
-        _check_bbox()
-    _check_predicates(n.predicates, "threshold")
-
-    # Ordered computed layer.
     for op in n.post_ops:
         if isinstance(op, RowMask):
             if op.bbox is not None:

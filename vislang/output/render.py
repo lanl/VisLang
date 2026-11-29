@@ -164,7 +164,7 @@ def render_volume(dataset_info, cmap=None, opacity=None):
              _OPACITY_FN.
     """
     if not dataset_info.loaded or not dataset_info.data:
-        raise ValueError("Data not loaded — call load() before render().")
+        raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data
     vol_vars = [k for k, v in data.items() if getattr(v, 'ndim', 0) == 3]
@@ -180,7 +180,7 @@ def render_volume(dataset_info, cmap=None, opacity=None):
     if any(max(data[v].shape) > _VOL_RENDER_WARN_RES for v in vol_vars):
         print(f"[render] WARNING: large grid(s) — ~{total_mb:.0f} MB will be "
               f"sent to the browser. Stride it down in the spec, e.g. "
-              f"load(info, dimensions={{'grid': 128}}).")
+              f"subsample(node, 2).")
 
     opacity_fn = _OPACITY_FN if opacity is None else np.asarray(opacity, np.float32)
     chosen = _resolve_cmap(cmap)
@@ -229,13 +229,13 @@ def _local_density(pts, bounds, bins=_DENSITY_GRID):
 def render_points(dataset_info, cmap=None, opacity=None):
     """Render particle/point data as a k3d point cloud plus a density volume.
 
-    Renders every loaded point — thin upstream with
-    subset(info, dimensions={'particles': ...}) so the cloud stays responsive.
+    Renders every loaded point — thin it upstream with subsample() so the
+    cloud stays responsive.
     Coordinate variables come from dataset_info.positions (resolved by inspect);
     override at inspect with inspect(path, positions=('x','y','z')).
     """
     if not dataset_info.loaded or not dataset_info.data:
-        raise ValueError("Data not loaded — call load() before render().")
+        raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data
     positions = dataset_info.positions
@@ -342,13 +342,13 @@ def render(dataset_info, cmap=None, opacity=None):
     cmap:      'green', any matplotlib name, or None (default colormaps).
     opacity:   k3d flat opacity transfer function [t, a, ...]; default sigmoid.
 
-    Renders everything the info describes. To show only part of a dataset, narrow
-    and load it first: render(load(subset(info, variables=[...], dimensions={...}))).
+    Renders everything the info holds. To show only part of a dataset, narrow it
+    in the spec first (fields / region / subsample).
     Particle coordinates come from info.positions (resolved by inspect); override
     with inspect(path, positions=('x','y','z')).
     """
     if not dataset_info.loaded or not dataset_info.data:
-        raise ValueError("Data not loaded — call load() before render().")
+        raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = dataset_info.data
     if any(getattr(v, 'ndim', 0) == 3 for v in data.values()):

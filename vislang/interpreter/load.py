@@ -1,9 +1,6 @@
 """Materialize a dataset under a Narrowing.
 
-Three entry points share one read core:
-  - `load(info)` — the legacy/declarative path. Builds a Narrowing from whatever
-    `subset()` recorded in `info.selected_dimensions` and reads it. Byte-identical
-    to the pre-Narrowing loader.
+Two entry points share one read core:
   - `materialize(info, narrowing)` — the interpreter's path. Reads under a
     planner-built Narrowing: the structural cuts (projection, grid crop+stride,
     particle subsample) are pushed into the read; the computed cuts arrive as
@@ -33,19 +30,9 @@ from vislang.formats.adapters import (get_adapter_for_info, _resolve_variables,
                                      build_selection_info, adapter_capabilities)
 from vislang.formats.dataset_info import (cell_placement, narrowed_geometry,
                                           coarsened_geometry)
-from vislang.interpreter.narrowing import (Narrowing, AxisRange, narrowing_from_dimensions,
-                       build_row_mask, row_mask_from, voxel_mask_from, post_op_read_vars,
-                       sampling_rng, block_reduce, RowMask, RowSample, VoxelMask, Coarsen)
-
-
-def load(dataset_info):
-    """Materialize exactly what `info` describes, narrowed by the legacy
-    `selected_dimensions` policy `subset()` recorded."""
-    narrowing = narrowing_from_dimensions(
-        getattr(dataset_info, 'selected_dimensions', None),
-        dataset_info.dimensions.get('particles', 0),
-        getattr(dataset_info, 'positions', None))
-    return materialize(dataset_info, narrowing)
+from vislang.interpreter.narrowing import (Narrowing, AxisRange, row_mask_from,
+                       voxel_mask_from, post_op_read_vars, sampling_rng, block_reduce,
+                       RowMask, RowSample, VoxelMask, Coarsen)
 
 
 def materialize(dataset_info, narrowing):
@@ -204,8 +191,6 @@ def _same_pushdown(narrowings):
                 return False
         elif idx is not None and not np.array_equal(np.asarray(idx), np.asarray(first)):
             return False
-        if n.has_row_mask or narrowings[0].has_row_mask:
-            return False                   # the legacy mask path reads per box
     return True
 
 
@@ -220,8 +205,7 @@ def _read_set(loaded, narrowing):
 
     # Read-set = output ∪ mask needs. A bbox/threshold may test a variable the
     # user didn't keep — read it too, then drop it after masking.
-    needed = _mask_only_vars(narrowing, loaded)
-    needed |= post_op_read_vars(getattr(narrowing, 'post_ops', ()), positions)
+    needed = post_op_read_vars(getattr(narrowing, 'post_ops', ()), positions)
     extra = sorted(needed - set(variables))
     missing = [v for v in extra if v not in loaded.variables]
     if missing:
@@ -251,13 +235,7 @@ def _settle(loaded, narrowing, variables, extra, done=0):
     positions = getattr(loaded, 'positions', None) or ()
     # Computed cuts, in the order the spec wrote them.
     post_ops = getattr(narrowing, 'post_ops', ())
-    if post_ops:
-        _apply_post_ops(loaded.data, post_ops[done:], positions)
-    elif narrowing.has_row_mask:
-        # Legacy row mask (bbox + value predicates set directly on the Narrowing).
-        mask = build_row_mask(narrowing, loaded.data, positions or None)
-        if mask is not None:
-            _take_rows(loaded.data, mask)
+    _apply_post_ops(loaded.data, post_ops[done:], positions)
 
     for v in extra:                       # drop mask-only vars, but keep coords (render needs them)
         if v not in positions:
@@ -341,13 +319,3 @@ def _row_count(data):
                          "(particle/table) data")
     return counts.most_common(1)[0][0]
 
-
-def _mask_only_vars(narrowing, info):
-    """Variables the legacy row mask needs to read (positions for a bbox,
-    predicate vars). The ordered post_ops layer resolves its own needs via
-    narrowing.post_op_read_vars."""
-    needed = set()
-    if narrowing.bbox is not None and getattr(info, 'positions', None):
-        needed.update(info.positions)
-    needed.update(p.var for p in narrowing.predicates)
-    return needed

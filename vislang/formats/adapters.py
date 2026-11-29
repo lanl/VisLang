@@ -17,10 +17,7 @@ import numpy as np
 from vislang.formats.dataset_info import (DatasetInfo, geometry_from_edges,
                                           geometry_from_arrays, structured_geometry,
                                           structured_pending, uniform_geometry)
-from vislang.interpreter.narrowing import (  # selection primitives now live in narrowing.py
-    TAKE_ALL, Narrowing, narrowing_from_dimensions, apply_selection,
-    _get_particle_indices, _get_grid_step,
-)
+from vislang.interpreter.narrowing import apply_selection
 
 
 class UnsupportedFormatError(Exception):
@@ -105,8 +102,6 @@ class FormatAdapter:
 # ---------------------------------------------------------------------------
 # Shared helpers (used by load implementations)
 # ---------------------------------------------------------------------------
-# _get_particle_indices, _get_grid_step, TAKE_ALL, Narrowing and apply_selection
-# now live in narrowing.py and are imported above.
 def _resolve_variables(dataset_info, variables):
     """Default to all variables; validate any explicit request."""
     if variables is None:
@@ -115,36 +110,6 @@ def _resolve_variables(dataset_info, variables):
     if invalid:
         raise ValueError(f"Variables not found in file: {invalid}")
     return list(variables)
-
-
-_DIMENSION_KEYS = ('particles', 'grid')
-
-
-def _validate_dimension_selection(dimensions):
-    """Fail fast on a dimension selection at subset() time.
-
-    Checks the keys and value types only; the actual index/stride resolution is
-    deferred to load() (where the dataset's sizes are known and, for random
-    subsamples, the draw should happen at read time). Mirrors the type contract
-    of _get_particle_indices / _get_grid_step.
-    """
-    if not isinstance(dimensions, dict):
-        raise ValueError(f"dimensions must be a dict, got {type(dimensions).__name__}")
-    bad = set(dimensions) - set(_DIMENSION_KEYS)
-    if bad:
-        raise ValueError(f"Unknown dimension(s) {bad}; expected any of {_DIMENSION_KEYS}")
-    for key, sel in dimensions.items():
-        if isinstance(sel, slice):
-            continue
-        if isinstance(sel, float):
-            if not 0 < sel <= 1:
-                raise ValueError(f"Float {key} selection must be in (0, 1], got {sel}")
-        elif isinstance(sel, int) and not isinstance(sel, bool):
-            if sel <= 0:
-                raise ValueError(f"{key} selection must be positive, got {sel}")
-        else:
-            raise ValueError(
-                f"Invalid {key} selection {sel!r}: expected int, float, or slice")
 
 
 def detect_positions(variables):
@@ -173,12 +138,6 @@ def detect_positions(variables):
         return (xs[0], ys[0], zs[0])
 
     return None
-
-
-def Selection(dimensions, total_particles):
-    """Back-compat shim: the old Selection class is now a Narrowing built from a
-    legacy `selected_dimensions` dict. Kept so `Selection(dims, n)` still works."""
-    return narrowing_from_dimensions(dimensions, total_particles)
 
 
 def build_selection_info(dataset_info, variables, selection):

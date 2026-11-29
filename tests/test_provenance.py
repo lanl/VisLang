@@ -28,7 +28,7 @@ from vislang.dsl import reset_sinks
 from vislang.dsl.forms import (source, region, fields, save, subsample, threshold,
                                timesteps, coarsen)
 from vislang.interpreter.planner import plan_pipeline
-from vislang.interpreter.narrowing import reset_sampling, _get_particle_indices
+from vislang.interpreter.narrowing import reset_sampling, sample_rows
 from vislang.runtime.paths import REPO_ROOT
 
 TMP = tempfile.mkdtemp(prefix="vislang_prov_test_")
@@ -288,11 +288,11 @@ def test_record_points_and_seed():
 
 def test_seeded_sampling():
     reset_sampling(4242)
-    a = _get_particle_indices({"particles": 0.1}, 10_000)
+    a = sample_rows(0.1, 10_000)
     reset_sampling(4242)
-    b = _get_particle_indices({"particles": 0.1}, 10_000)
+    b = sample_rows(0.1, 10_000)
     reset_sampling(99)
-    c = _get_particle_indices({"particles": 0.1}, 10_000)
+    c = sample_rows(0.1, 10_000)
     check("same_seed_same_rows", np.array_equal(a, b))
     check("different_seed_different_rows", not np.array_equal(a, c))
     os.environ.pop("VISLANG_SAMPLE_SEED", None)

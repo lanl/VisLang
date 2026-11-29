@@ -24,8 +24,6 @@ from vislang.dsl.forms import (source, fields, region, subsample, threshold,
                              compress, save, render)
 from vislang.interpreter.planner import plan_pipeline
 from vislang.formats.inspect import inspect_file
-from vislang.interpreter.subset import subset
-from vislang.interpreter.load import load, materialize
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(REPO, "tests", "csafe_heptane_302x302x302_uint8.raw")
@@ -169,19 +167,6 @@ def main():
     print("== multiple thresholds AND together ==")
     got = run(threshold(threshold(source(ppath), "density >= 100"), "density < 200"))
     check("ANDed thresholds", np.array_equal(got["density"], dens[100:200]))
-
-    print("== legacy subset/load path unchanged ==")
-    info = inspect_file(RAW)
-    narrowed = subset(info, dimensions={"grid": 0.5})
-    loaded = load(narrowed)
-    (lvar,) = loaded.variables
-    check("legacy grid load", loaded.data[lvar].shape == full[::2, ::2, ::2].shape,
-          f"{loaded.data[lvar].shape}")
-
-    pinfo = inspect_file(ppath)
-    ploaded = load(subset(pinfo, variables=["density"],
-                          dimensions={"particles": slice(0, 100)}))
-    check("legacy particle load", np.array_equal(ploaded.data["density"], dens[:100]))
 
     print(f"\nALL {len(PASS)} CHECKS PASSED")
 

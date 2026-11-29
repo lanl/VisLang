@@ -35,7 +35,7 @@ def compress(
             f"with region()/subsample() instead to cut the result down.")
 
     if not dataset_info.loaded:
-        raise ValueError("Data must be loaded before compression. Call load() first.")
+        raise ValueError("compress() needs data read by a spec; there is none here.")
 
     if not isinstance(variables, list):
         variables = list(variables)
