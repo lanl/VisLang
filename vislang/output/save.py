@@ -704,54 +704,24 @@ def read_embedded(path):
 
 def save_cut(cut, path):
     """Write one Cut to `path`, preserving its source's format (or
-    honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf/.nc extension on the
-    path). Returns the path."""
-    filetype = cut.filetype
-    fmt, out, explicit = _resolve(path, filetype)
-    note = ""
-    degraded = None            # the format we wanted, when we had to fall back
-    if fmt == "npz" and not explicit and filetype not in (None, "npz"):
-        # An LLM-read source registers as "<Format> (LLM)", which no writer
-        # claims — say so plainly rather than implying a writer might appear.
-        how = " (LLM-read source)" if str(filetype).endswith(" (LLM)") else ""
-        note = f" (no writer for {filetype}{how}; wrote npz)"
-    elif fmt == "vtk":
-        if not explicit:
-            # Preserving a VTK source: name the file after what the result is
-            # (.vts for listed points, .vtp for a point set), not always .vti.
-            out = path + _vtk_default_ext(cut)
-        blocker = _vtk_blocker(cut, os.path.splitext(out)[1].lower())
-        if blocker is not None:
-            if explicit:
-                raise ValueError(f"cannot write {out} as VTK: {blocker}")
-            degraded = "VTK"
-            fmt, out, _ = _resolve(path, "npz")
-            note = f" (cannot write VTK: {blocker}; wrote npz)"
-    elif fmt == "genericio":
-        blocker = _genericio_blocker(cut)
-        if blocker is None:
-            try:
-                # GenericIO returns here, before the shared tail below — which is
-                # why provenance is handled at BOTH exits. A hook placed only
-                # after the writer dispatch would miss the one format that has no
-                # in-file slot at all.
-                stamp = _stamp(cut, out, "genericio")
-                _write_genericio(out, cut, stamp)
-                extra = _finish_provenance(stamp, out)
-                print(f"[save] wrote {len(cut.data)} array(s) as genericio "
-                      f"-> {out}{extra}")
-                return out
-            except Exception as e:
-                if explicit:
-                    raise
-                blocker = f"{type(e).__name__}: {e}"   # never lose the result
-        elif explicit:
-            raise ValueError(f"cannot write {out} as GenericIO: {blocker}")
-        degraded = "GenericIO"
-        fmt, out, _ = _resolve(path, "npz")            # degrade, saying why
-        note = f" (cannot write GenericIO: {blocker}; wrote npz)"
+    honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf/.nc
+    extension on the path). Returns the path."""
+    fmt, out, explicit = _resolve(path, cut.filetype)
+    ext = os.path.splitext(out)[1].lower() if explicit else _FORMAT_EXT[fmt]
+    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, cut.filetype, [cut], out)
+    if not explicit:
+        out = path + ext
     stamp = _stamp(cut, out, fmt, degraded_from=degraded)
-    _WRITERS[fmt](out, cut, stamp)
+    try:
+        _WRITERS[fmt](out, cut, stamp)
+    except Exception as e:
+        if explicit or fmt != "genericio":
+            raise
+        # pygio failed on a result the checks let through: never lose it.
+        fmt, out, degraded = "npz", path + _FORMAT_EXT["npz"], "GenericIO"
+        note = f" (cannot write GenericIO: {type(e).__name__}: {e}; wrote npz)"
+        stamp = _stamp(cut, out, fmt, degraded_from=degraded)
+        _WRITERS[fmt](out, cut, stamp)
     note += _finish_provenance(stamp, out)
     print(f"[save] wrote {len(cut.data)} array(s) as {fmt} -> {out}{note}")
     return out
@@ -762,44 +732,50 @@ def _series_format(path, source_filetype, cuts):
     a timeseries, or named boxes. Format follows the SAME rule as the single-file
     case — an extension the caller wrote wins, else the source's format is
     preserved (npz fallback; for GenericIO the extension is empty, as its
-    snapshots carry none) — and is decided for EVERY file before any is written,
-    so the output is never a mix. With an extension, the directory takes the
-    stem: `roi.vti` -> `roi/`."""
+    snapshots carry none). With an extension, the directory takes the stem:
+    `roi.vti` -> `roi/`."""
     _reject_unsupported_ext(path)
-    stem, want_ext = os.path.splitext(path)
-    want_ext = want_ext.lower()
-    explicit = want_ext in _EXT_FORMAT
+    stem, want = os.path.splitext(path)
+    explicit = want.lower() in _EXT_FORMAT
     if explicit:
-        fmt, path, ext = _EXT_FORMAT[want_ext], stem, want_ext
+        fmt, path, ext = _EXT_FORMAT[want.lower()], stem, want.lower()
     else:
         fmt = _format_for_source(source_filetype)
         ext = _FORMAT_EXT[fmt]
-
-    note = ""
-    degraded = None
-    if fmt == "npz" and not explicit and source_filetype not in (None, "npz"):
-        note = f" (no writer for {source_filetype}; wrote npz)"
-    elif fmt in ("genericio", "vtk"):
-        if fmt == "genericio":
-            label_fmt, checks = "GenericIO", (_genericio_blocker(c) for c in cuts)
-        else:
-            # Preserving a VTK series: name the files after what the result
-            # actually is, so a point-cloud series round-trips as .vtp rather
-            # than failing against the .vti default and degrading to npz.
-            if not explicit:
-                ext = _vtk_default_ext(cuts[0])
-            label_fmt, checks = "VTK", (_vtk_blocker(c, ext) for c in cuts)
-        # One format for the WHOLE output: if any file cannot be written the
-        # set degrades together, rather than becoming a mixed bag or leaving a
-        # half-converted folder behind.
-        blocker = next((b for b in checks if b), None)
-        if blocker:
-            if explicit:
-                raise ValueError(f"cannot write {path}/ as {label_fmt}: {blocker}")
-            degraded = label_fmt
-            fmt, ext = "npz", _FORMAT_EXT["npz"]
-            note = f" (cannot write {label_fmt}: {blocker}; wrote npz)"
+    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, source_filetype,
+                                              cuts, f"{path}/")
     return fmt, path, ext, note, degraded
+
+
+def _choose_format(fmt, ext, explicit, source_filetype, cuts, where):
+    """(fmt, ext, note, degraded): the writer for every one of `cuts`, decided
+    before any is written, so an output is never a mix of formats. A format
+    that cannot take one of them is a request refused when the caller wrote
+    its extension (`where` names the output), and otherwise degrades the
+    whole output to npz, with a note saying why."""
+    if fmt == "npz":
+        if explicit or source_filetype in (None, "npz"):
+            return fmt, ext, "", None
+        # A model-read source registers as "<Format> (LLM)", which no writer
+        # claims — say so plainly rather than implying a writer might appear.
+        how = " (LLM-read source)" if str(source_filetype).endswith(" (LLM)") else ""
+        return fmt, ext, f" (no writer for {source_filetype}{how}; wrote npz)", None
+    if fmt == "vtk":
+        if not explicit:
+            # Preserving a VTK source: name the file after what the result is
+            # (.vts for listed points, .vtp for a point set), not always .vti.
+            ext = _vtk_default_ext(cuts[0])
+        label, blockers = "VTK", (_vtk_blocker(c, ext) for c in cuts)
+    elif fmt == "genericio":
+        label, blockers = "GenericIO", (_genericio_blocker(c) for c in cuts)
+    else:
+        return fmt, ext, "", None
+    blocker = next((b for b in blockers if b), None)
+    if blocker is None:
+        return fmt, ext, "", None
+    if explicit:
+        raise ValueError(f"cannot write {where} as {label}: {blocker}")
+    return "npz", _FORMAT_EXT["npz"], f" (cannot write {label}: {blocker}; wrote npz)", label
 
 
 def _write_series(per_step, path, fmt, ext, degraded):

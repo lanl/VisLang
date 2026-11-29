@@ -145,36 +145,57 @@ def apply_post_ops(data, post_ops, positions):
     """Run `post_ops` on `data` ({name: array}, changed in place), in order."""
     for op in post_ops:
         if isinstance(op, RowMask):
-            mask = _row_mask(op, data, positions)
-            if mask is not None:
-                _keep_rows(data, mask)
+            _apply_row_mask(op, data, positions)
         elif isinstance(op, RowSample):
-            n = _row_count(data)
-            if isinstance(op.factor, int):
-                index = slice(None, None, op.factor)
-            else:
-                k = max(1, int(round(n * op.factor)))
-                index = np.sort(sampling_rng().choice(n, size=k, replace=False))
-            for var, arr in list(data.items()):
-                if np.ndim(arr) in (1, 2) and len(arr) == n:
-                    data[var] = arr[index]
+            _apply_row_sample(op, data)
         elif isinstance(op, VoxelMask):
-            mask = _voxel_mask(op, data)
-            for var, arr in list(data.items()):
-                if mask is not None and np.shape(arr) == mask.shape:
-                    if not np.issubdtype(arr.dtype, np.floating):
-                        arr = arr.astype(np.float32)   # ints can't hold NaN
-                        from vislang.runtime import provenance
-                        provenance.note_cast(var)      # the record says so
-                    arr[~mask] = np.nan
-                    data[var] = arr
+            _apply_voxel_mask(op, data)
         elif isinstance(op, Coarsen):
-            shape = next((np.shape(a) for a in data.values() if np.ndim(a) == 3), None)
-            for var, arr in list(data.items()):
-                if np.ndim(arr) == 3 and np.shape(arr) == shape:
-                    data[var] = block_reduce(arr, op.factors, op.how)
+            _apply_coarsen(op, data)
         else:
             raise ValueError(f"unknown post-read op {op!r}")
+
+
+def _apply_row_mask(op, data, positions):
+    mask = _row_mask(op, data, positions)
+    if mask is not None:
+        _keep_rows(data, mask)
+
+
+def _apply_row_sample(op, data):
+    # A random sample here is sorted, so the rows keep their order; the one a
+    # read takes (sample_rows) is not, and is kept as it was drawn so a seed
+    # reproduces earlier outputs exactly.
+    n = _row_count(data)
+    if isinstance(op.factor, int):
+        index = slice(None, None, op.factor)
+    else:
+        k = max(1, int(round(n * op.factor)))
+        index = np.sort(sampling_rng().choice(n, size=k, replace=False))
+    for var, arr in list(data.items()):
+        if np.ndim(arr) in (1, 2) and len(arr) == n:
+            data[var] = arr[index]
+
+
+def _apply_voxel_mask(op, data):
+    mask = _voxel_mask(op, data)
+    if mask is None:
+        return
+    from vislang.runtime import provenance
+    for var, arr in list(data.items()):
+        if np.shape(arr) == mask.shape:
+            if not np.issubdtype(arr.dtype, np.floating):
+                arr = arr.astype(np.float32)      # ints can't hold NaN
+                provenance.note_cast(var)         # the record says so
+            arr[~mask] = np.nan
+            data[var] = arr
+
+
+def _apply_coarsen(op, data):
+    shape = next((np.shape(a) for a in data.values() if np.ndim(a) == 3), None)
+    for var, arr in list(data.items()):
+        if np.ndim(arr) == 3 and np.shape(arr) == shape:
+            data[var] = block_reduce(arr, op.factors, op.how)
 
 
 def _row_mask(op, data, positions):
