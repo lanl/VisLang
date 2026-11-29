@@ -26,8 +26,7 @@ class GenericIOAdapter(FormatAdapter):
 
     @staticmethod
     def _read(filepath, variables=None):
-        os.environ['GENERICIO_NO_MPI'] = 'true'
-        import pygio
+        pygio = _pygio()
 
         def _do(path):
             if variables is not None:
@@ -45,35 +44,24 @@ class GenericIOAdapter(FormatAdapter):
 
     def inspect(self, filepath):
         # The header only: no bulk read.
-        os.environ['GENERICIO_NO_MPI'] = 'true'
-        import pygio
-
-        def _hdr(fn, path, default=None):
-            try:
-                return fn(path)
-            except Exception:
-                return default
-
-        # Names/phys metadata are identical across partitions, so the #0 fallback
-        # is safe for them (mirrors _read's partition handling).
-        names = _hdr(pygio.read_variable_names, filepath)
-        if not names:
-            names = _hdr(pygio.read_variable_names, f"{filepath}#0", default=[])
+        pygio = _pygio()
+        names = _header(pygio.read_variable_names, filepath) or []
         # Total particle count must come from the base path — a #0 partition
         # reports only its own rows. read_num_elems is reliable where
         # read_total_num_elems returns -1.
-        n = _hdr(pygio.read_num_elems, filepath)
+        try:
+            n = pygio.read_num_elems(filepath)
+        except Exception:
+            n = None
         rows = n if isinstance(n, int) and n >= 0 else None
 
-        # Box size, needed to write this format back out (save._write_genericio). Same #0
-        # fallback as the names above. NB phys_ORIGIN is deliberately not
+        # Box size, needed to write this format back out (save._write_genericio).
+        # NB phys_ORIGIN is deliberately not
         # captured: pygio.read_phys_origin returns the phys_scale (verified — two
         # files written with different origins read back the same origin, equal to
         # their scale), so capturing it would record the box size as the corner.
         attributes = {}
-        scale = _hdr(pygio.read_phys_scale, filepath)
-        if scale is None:
-            scale = _hdr(pygio.read_phys_scale, f"{filepath}#0")
+        scale = _header(pygio.read_phys_scale, filepath)
         if scale is not None:
             attributes['phys_scale'] = scale
 
@@ -81,14 +69,12 @@ class GenericIOAdapter(FormatAdapter):
         # math in the estimator (itemsizes), and deciding BEFORE a read whether a
         # result can be written back as GenericIO (dtype names survive the remote
         # schema's JSON hop, np.dtype objects would not).
-        dtypes = _hdr(pygio.read_variable_dtypes, filepath)
-        if not dtypes:
-            dtypes = _hdr(pygio.read_variable_dtypes, f"{filepath}#0", default={})
-        dtypes = {k: np.dtype(v) for k, v in (dtypes or {}).items()}
+        dtypes = _header(pygio.read_variable_dtypes, filepath) or {}
+        dtypes = {k: np.dtype(v) for k, v in dtypes.items()}
         if dtypes:
             attributes['dtypes'] = {k: dt.name for k, dt in dtypes.items()}
         variables = tuple(Variable(name, dtypes[name].itemsize if name in dtypes else None)
-                          for name in names or [])
+                          for name in names)
         return Schema(variables, rows=rows, attributes=attributes)
 
     def read(self, filepath, location):
@@ -99,3 +85,25 @@ class GenericIOAdapter(FormatAdapter):
         # partial read, so the rows are cut in memory).
         raw = self._read(filepath, variables=list(dict.fromkeys(locations.values())))
         return {var: request.cut(raw[loc]) for var, loc in locations.items()}
+
+
+def _pygio():
+    """pygio, without MPI (Sieve reads one process's worth of a file)."""
+    os.environ['GENERICIO_NO_MPI'] = 'true'
+    import pygio
+    return pygio
+
+
+def _header(read, filepath):
+    """`read(path)` of a header field, from the file or — for a partitioned
+    file, whose base path may say nothing — its first partition (`#0`).
+    Names, box size and dtypes are the same in every partition. None when
+    neither says."""
+    for path in (filepath, f"{filepath}#0"):
+        try:
+            value = read(path)
+        except Exception:
+            continue
+        if value is not None and not (isinstance(value, (list, tuple, dict)) and not value):
+            return value
+    return None

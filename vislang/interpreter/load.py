@@ -149,7 +149,8 @@ def _read_in_slabs(info, names, narrowing):
         return None
     if not all(isinstance(op, VoxelMask) for op in ops[:first]):
         return None
-    if not adapter_capabilities(info)['strided_read']:
+    caps = adapter_capabilities(info)
+    if not caps['strided_read']:
         return None
     ranges = narrowing.grid_ranges or [AxisRange()] * 3
     bounds = [(r.start or 0, n if r.stop is None else min(r.stop, n), r.step or 1)
@@ -161,7 +162,7 @@ def _read_in_slabs(info, names, narrowing):
     if total_mb <= slab_mb:
         return None
 
-    axis = get_adapter_for_info(info).slab_axis
+    axis = caps['slab_axis']
     block = int(ops[first].factors[axis])
     plane_mb = total_mb / max(counts[axis], 1)
     per_slab = max(block, int(slab_mb // max(plane_mb * block, 1e-9)) * block)

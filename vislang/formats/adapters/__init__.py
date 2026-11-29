@@ -171,14 +171,21 @@ def _adapter_for_name(name):
     return _GENERATED_BY_NAME.get(name)
 
 
+def adapter_class(adapter):
+    """The class of `adapter`: built-in and user readers are classes, frozen
+    model-written readers are instances."""
+    return adapter if isinstance(adapter, type) else type(adapter)
+
+
 def adapter_capabilities(info):
     """{flag: value} for the reader behind a SourceInfo, so the planner can
     price and plan a read without making a reader."""
     found = _adapter_for_name(info.filetype)
-    cls = FormatAdapter if found is None else found if isinstance(found, type) else type(found)
+    cls = FormatAdapter if found is None else adapter_class(found)
     return {"strided_read": cls.supports_strided_read,
             "column_pushdown": cls.supports_column_pushdown,
             "fast_axis": cls.fast_axis,
+            "slab_axis": cls.slab_axis,
             **cls.capabilities_for(info)}
 
 

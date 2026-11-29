@@ -239,22 +239,18 @@ def _listed_box_to_cells(points, grid, box):
     if points.shape[:-1] != grid:
         raise ValueError(f"the grid's points {points.shape[:-1]} do not match "
                          f"its shape {grid}")
+    _check_axes(box)
     inside = np.ones(grid, dtype=bool)
-    clipped = []
-    for axis, (lo, hi) in sorted(box.items()):
-        if axis > 2:
-            raise ValueError(f"world axis {axis} is not one of x, y, z")
+    for axis, (lo, hi) in box.items():
         coord = points[..., axis]
-        if (lo is not None and lo < coord.min()) or (hi is not None and hi > coord.max()):
-            clipped.append("xyz"[axis])
         if lo is not None:
             inside &= coord >= lo
         if hi is not None:
             inside &= coord <= hi
     if not inside.any():
-        spans = ", ".join(f"{'xyz'[a]} {points[..., a].min():g} to "
-                          f"{points[..., a].max():g}" for a in sorted(box))
-        raise ValueError(f"the box holds no grid point; this grid spans {spans}")
+        raise ValueError(f"the box holds no grid point; this grid spans "
+                         f"{_spans(points, box)}")
+    clipped = _clipped(points, box)
     cells = {}
     for axis in range(len(grid)):
         other = tuple(a for a in range(len(grid)) if a != axis)
@@ -292,12 +288,12 @@ def _sampled_box_to_cells(sample, steps, grid, box):
            tuple(grid), tuple(sorted(box.items())))
     if key in _SAMPLED_BLOCKS:
         return _SAMPLED_BLOCKS[key]
+    _check_axes(box)
     for axis, (lo, hi) in sorted(box.items()):
         # Wholly past every sampled point: only the unsampled edge layers (the
         # extrapolated ones) could be inside, and extrapolation is no measure.
-        c = sample[..., axis] if axis <= 2 else None
-        if c is not None and ((lo is not None and lo > c.max())
-                              or (hi is not None and hi < c.min())):
+        c = sample[..., axis]
+        if (lo is not None and lo > c.max()) or (hi is not None and hi < c.min()):
             raise ValueError(f"the box lies past every sampled point on "
                              f"{'xyz'[axis]}; only the grid's own points place it")
 
@@ -323,8 +319,6 @@ def _sampled_box_to_cells(sample, steps, grid, box):
         P = A[i0[i]] * (1 - wi[i]) + A[i1[i]] * wi[i]
         inside = np.ones(P.shape[:2], dtype=bool)
         for axis, (lo, hi) in box.items():
-            if axis > 2:
-                raise ValueError(f"world axis {axis} is not one of x, y, z")
             if lo is not None:
                 inside &= P[..., axis] >= lo
             if hi is not None:
@@ -333,13 +327,10 @@ def _sampled_box_to_cells(sample, steps, grid, box):
             hit[0][i] = True
             hit[1] |= inside.any(axis=1)
             hit[2] |= inside.any(axis=0)
-    clipped = [("xyz"[a]) for a, (lo, hi) in sorted(box.items())
-               if (lo is not None and lo < sample[..., a].min())
-               or (hi is not None and hi > sample[..., a].max())]
+    clipped = _clipped(sample, box)
     if not hit[0].any():
-        spans = ", ".join(f"{'xyz'[a]} {sample[..., a].min():g} to "
-                          f"{sample[..., a].max():g}" for a in sorted(box))
-        raise ValueError(f"the box holds no grid point; the sampled points span {spans}")
+        raise ValueError(f"the box holds no grid point; the sampled points span "
+                         f"{_spans(sample, box)}")
     cells = {}
     for axis, n in enumerate(grid):
         h = np.flatnonzero(hit[axis])
@@ -350,6 +341,24 @@ def _sampled_box_to_cells(sample, steps, grid, box):
         _SAMPLED_BLOCKS.clear()
     _SAMPLED_BLOCKS[key] = (cells, clipped)
     return cells, clipped
+
+
+def _check_axes(box):
+    for axis in box:
+        if axis > 2:
+            raise ValueError(f"world axis {axis} is not one of x, y, z")
+
+
+def _clipped(points, box):
+    """The world axes whose bound reaches past the points' own extent."""
+    return ["xyz"[a] for a, (lo, hi) in sorted(box.items())
+            if (lo is not None and lo < points[..., a].min())
+            or (hi is not None and hi > points[..., a].max())]
+
+
+def _spans(points, box):
+    return ", ".join(f"{'xyz'[a]} {points[..., a].min():g} to "
+                     f"{points[..., a].max():g}" for a in sorted(box))
 
 
 def _bound(v):

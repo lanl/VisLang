@@ -22,8 +22,8 @@ import re
 import shutil
 import sys
 
-from vislang.formats.adapters import (BUILTIN_BY_NAME, REGISTRY, FormatAdapter, generated_readers,
-                                      get_adapter)
+from vislang.formats.adapters import (BUILTIN_BY_NAME, REGISTRY, FormatAdapter, adapter_class,
+                                      generated_readers, get_adapter)
 from vislang.runtime.paths import user_adapters_dir
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -147,8 +147,7 @@ def load_errors():
 
 
 def is_user_adapter(adapter):
-    cls = adapter if isinstance(adapter, type) else type(adapter)
-    return hasattr(cls, "_sieve_source")
+    return hasattr(adapter_class(adapter), "_sieve_source")
 
 
 def add(path):
@@ -224,8 +223,7 @@ def new(name, base="basic", folder="."):
 def _origin(adapter):
     if is_user_adapter(adapter):
         return "yours"
-    cls = adapter if isinstance(adapter, type) else type(adapter)
-    return "built-in" if cls in BUILTIN_BY_NAME.values() else "model-written"
+    return "built-in" if adapter_class(adapter) in BUILTIN_BY_NAME.values() else "model-written"
 
 
 def which(path):

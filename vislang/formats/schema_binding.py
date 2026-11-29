@@ -239,8 +239,7 @@ def build_schema(tree, binding):
     # for a column of a 2-D dataset, which column.
     variables = tuple(
         Variable(v["name"], itemsize(v["source"]),
-                 location={"source": v["source"], "component": v.get("component"),
-                           "dim": v.get("dim")})
+                 location={"source": v["source"], "component": v.get("component")})
         for v in binding["variables"])
     return Schema(variables, grid=grid, rows=rows, attributes=attributes)
 

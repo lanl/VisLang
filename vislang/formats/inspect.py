@@ -438,13 +438,7 @@ def folder_listing(dirpath):
         + _series_lines(labels, dirpath) + "\n\n"
         f"  shared schema (from timestep {labels[0]}, {os.path.basename(first)}):"
     )
-    try:
-        body = "\n".join("    " + ln for ln in str(inspect_file(first)).splitlines())
-    except NeedsAdapterError:
-        body = "    (the first timestep needs an adapter — inspect it directly to write one)"
-    except Exception as e:
-        body = f"    (could not inspect the first timestep: {type(e).__name__}: {e})"
-    return head + "\n" + body
+    return head + "\n" + _first_schema_lines(lambda: inspect_file(first))
 
 
 def remote_folder_listing(uri, allow_fetch=False):
@@ -466,14 +460,18 @@ def remote_folder_listing(uri, allow_fetch=False):
         + _series_lines(labels, uri) + "\n\n"
         f"  shared schema (from timestep {labels[0]}):"
     )
+    return head + "\n" + _first_schema_lines(
+        lambda: inspect_source(first_uri, allow_fetch=allow_fetch))
+
+
+def _first_schema_lines(inspect_first):
+    """The first timestep's schema, indented under a folder listing — or why
+    `inspect_first()` could not give it."""
     try:
-        body = "\n".join("    " + ln for ln in
-                         str(inspect_source(first_uri, allow_fetch=allow_fetch))
-                         .splitlines())
+        return "\n".join("    " + ln for ln in str(inspect_first()).splitlines())
     except SchemaUnavailable as e:
-        body = "    " + schema_unavailable_text(e)
+        return "    " + schema_unavailable_text(e)
     except NeedsAdapterError:
-        body = "    (the first timestep needs an adapter — inspect it directly to write one)"
+        return "    (the first timestep needs an adapter — inspect it directly to write one)"
     except Exception as e:
-        body = f"    (could not inspect the first timestep: {type(e).__name__}: {e})"
-    return head + "\n" + body
+        return f"    (could not inspect the first timestep: {type(e).__name__}: {e})"

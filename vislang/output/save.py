@@ -1,14 +1,14 @@
 """Write a Cut to disk: convert on request, else preserve.
 
 The output format follows the sink path's extension when it is a known one
-(.npz / .h5 / .hdf5 / .hdf / .gio / .vti / .vts / .vtp / .vtk / .vtkhdf / .nc); with no
+(.npz / .h5 / .hdf5 / .hdf / .gio / .vti / .vts / .vtp / .vtk / .vtkhdf / .nc / .nc4); with no
 recognized extension it defaults to the SOURCE's original format so a round-trip
 keeps the file type. So an extension IS the conversion request — `save(node,
 "roi.vti")` over an HDF5 source converts, and this holds for a timeseries too,
 where the extension names the per-timestep format inside the output folder.
-Writers exist for HDF5, npz, GenericIO, VTK and netCDF-4; formats without a
-writer (FITS, yt, raw) fall back to npz with a printed note — add a writer here
-to extend.
+Writers exist for HDF5, npz, GenericIO, VTK and netCDF-4; sources without a
+writer for their format (FITS, yt, raw, netCDF-3) fall back to npz with a
+printed note — add a writer here to extend.
 
 Writers are Tier-0 only. A format read through a verified LLM-written adapter
 can be converted OUT of — once its reader has passed its conformance gate the

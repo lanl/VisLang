@@ -107,7 +107,7 @@ class HDF5Adapter(FormatAdapter):
     def read_part(self, filepath, location, request):
         # `location` is either a dataset-path string (generic inspect, where the
         # variable name IS the path) or a binding token dict from
-        # schema_binding: {"source", "component", "dim"}.
+        # schema_binding: {"source", "component"}.
         import h5py
 
         if isinstance(location, dict):
