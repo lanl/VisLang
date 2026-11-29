@@ -58,7 +58,7 @@ def fixtures():
 CUBE_ADAPTER = '''
 import numpy as np
 from vislang.formats.adapters import FormatAdapter
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.schema import Schema, Variable
 
 class CubeAdapter(FormatAdapter):
     name = "Cube"
@@ -71,10 +71,10 @@ class CubeAdapter(FormatAdapter):
     def inspect(self, path):
         with open(path, "rb") as f:
             shape = tuple(int(n) for n in np.frombuffer(f.read(16)[4:], np.int32))
-        return DatasetInfo(path, self.name, ["v"], dimensions={"grid": shape})
+        return Schema((Variable("v"),), grid=shape)
 
     def read(self, path, variable):
-        shape = self.inspect(path).dimensions["grid"]
+        shape = self.inspect(path).grid
         return np.fromfile(path, np.float32, offset=16).reshape(shape)
 '''
 

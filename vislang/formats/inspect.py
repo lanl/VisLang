@@ -25,8 +25,8 @@ import os
 import re
 import sys
 
-from vislang.formats.dataset_info import DatasetInfo, SourceInfo
-from vislang.formats.schema import Schema, Variable
+from vislang.formats.dataset_info import SourceInfo
+from vislang.formats.schema import Schema
 from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
                       UnsupportedFormatError, NeedsAdapterError)
 
@@ -73,18 +73,11 @@ def _inspect_with(reader, filepath):
 
 
 def as_schema(result):
-    """A user reader's inspect() result as a Schema. Readers written before
-    Schema existed return the legacy DatasetInfo; it carries the same facts."""
-    if isinstance(result, Schema):
-        return result
-    if not isinstance(result, DatasetInfo):
-        raise TypeError(f"inspect() returned {type(result).__name__}, not a Schema")
-    dims = result.dimensions or {}
-    locations = result.variable_locations or {}
-    variables = tuple(Variable(v, (result.itemsizes or {}).get(v), locations.get(v))
-                      for v in result.variables)
-    return Schema(variables, grid=dims.get("grid"), rows=dims.get("particles"),
-                  geometry=result.geometry, attributes=dict(result.attributes or {}))
+    """A user reader's inspect() result, checked to be a Schema."""
+    if not isinstance(result, Schema):
+        raise TypeError(f"inspect() returned {type(result).__name__}, not a Schema "
+                        f"(see the template: sieve adapter new)")
+    return result
 
 
 def _auto_positions(info):

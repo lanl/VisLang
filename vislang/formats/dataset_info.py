@@ -589,19 +589,3 @@ class SourceInfo:
             output += [f"  - {attr}: {value}" for attr, value in self.attributes.items()]
         return "\n".join(output)
 
-
-class DatasetInfo:
-    """What a reader's inspect() returned before Schema existed. Kept only so
-    readers written against that template still load: inspect.as_schema turns
-    one into a Schema. Nothing in the pipeline uses it."""
-
-    def __init__(self, filepath, filetype, variables, dimensions=None, attributes=None,
-                 itemsizes=None):
-        self.filepath = filepath
-        self.filetype = filetype
-        self.variables = variables
-        self.dimensions = dimensions or {}
-        self.attributes = attributes or {}
-        self.itemsizes = itemsizes or {}
-        self.variable_locations = {}
-        self.geometry = None

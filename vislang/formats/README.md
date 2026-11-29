@@ -10,7 +10,7 @@ format is; everything downstream is format-blind. A reader gets a
 | `series.py` | `describe_series` — a timeseries' `#N` labels in a few words (runs, steps, gaps); standard library only, shared with the ParaView panel |
 | `schema.py` | the reader interface: `Schema` and `Variable` (what `inspect` returns), `ReadRequest` (what a read is asked for) |
 | `adapters.py` | the Tier-0 trusted readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) and `NeedsAdapterError` |
-| `dataset_info.py` | `SourceInfo`, what every layer above knows about a source before reading it (a reader's Schema plus the coordinate variables), and `geometry` with its narrowing algebra; also the legacy `DatasetInfo` older user readers return |
+| `dataset_info.py` | `SourceInfo`, what every layer above knows about a source before reading it (a reader's Schema plus the coordinate variables), and `geometry` with its narrowing algebra |
 | `user_adapters.py` | readers the user wrote by hand: load the adapters folder, add/remove/new, and the `which`/`test` checks behind `sieve adapter` |
 | `adapter_templates/` | the starter files `sieve adapter new` copies (`basic`, `hdf5`) |
 | `llm_adapter.py` | the Tier-1 handshake: gather evidence, conform a proposed reader, freeze it |

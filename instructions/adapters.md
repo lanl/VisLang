@@ -30,9 +30,9 @@ is the check on request — inspect, then a narrowed corner read compared with a
 wider read cut down. `sieve adapter new` writes a template from
 `adapter_templates/` (`basic`: `read()` returns the full array and the base
 `read_part` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
-hyperslab pushdown, is inherited through each `Variable.location`). A reader
-written against the older template returns the legacy `DatasetInfo` from `inspect`;
-`inspect.as_schema` still accepts that.
+hyperslab pushdown, is inherited through each `Variable.location`). A user
+reader's `inspect` must return a `Schema`; `inspect.as_schema` refuses anything
+else with a message pointing at the template.
 
 Not yet: user adapters are local only. The remote reducer runs `inspect_file`
 in the remote checkout, which has its own (usually empty) folder.
