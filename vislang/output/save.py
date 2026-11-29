@@ -597,7 +597,7 @@ _WRITERS = {"npz": _write_npz, "hdf5": _write_hdf5, "genericio": _write_generici
 _VTK_UNSUPPORTED = {
     ".vtu": "unstructured meshes need connectivity-aware region/subsample",
     ".vtr": "rectilinear output needs per-axis coordinate arrays, which "
-            "DatasetInfo.geometry does not carry yet",
+            "a geometry does not carry yet",
 }
 
 

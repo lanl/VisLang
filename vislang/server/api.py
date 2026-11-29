@@ -94,11 +94,10 @@ def inspect(uri, positions=None):
 
 
 def describe(info):
-    """What a client needs to know about one inspected file (a DatasetInfo)."""
+    """What a client needs to know about one inspected file (a SourceInfo)."""
     from vislang.formats.dataset_info import geometry_descriptor, in_cells
-    dims = info.dimensions or {}
-    points = bool(getattr(info, "positions", None)) or "particles" in dims
-    grid = list(dims["grid"]) if not points and dims.get("grid") else None
+    points = bool(info.positions) or info.rows is not None
+    grid = list(info.grid) if not points and info.grid else None
     geometry = getattr(info, "geometry", None)
     gdesc = geometry_descriptor(geometry)
     if points:
@@ -112,7 +111,7 @@ def describe(info):
     d = {"filetype": info.filetype,
          "modality": "particles" if points else "grid",
          "grid": grid,
-         "particles": int(dims["particles"]) if points and "particles" in dims else None,
+         "particles": int(info.rows) if points and info.rows is not None else None,
          "positions": list(info.positions) if getattr(info, "positions", None) else None,
          "variables": list(info.variables),
          "itemsizes": itemsizes,
@@ -120,8 +119,7 @@ def describe(info):
          "coords": coords,
          "bounds": bounds,
          "out_ext": ext,
-         "region_text": info._region_coords_text() if hasattr(info, "_region_coords_text")
-                        else None}
+         "region_text": info._region_coords_text()}
     d["suggested_stride"] = _suggest_stride(d)
     return d
 

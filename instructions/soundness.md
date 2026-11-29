@@ -28,7 +28,7 @@ exactly `inspect` + `read_array` — there is no writer function to generate.
 
 The consequence is a one-way door, and it is the right one: a format read
 through a verified adapter can be converted **out of** freely, because once
-`read_array` has passed its gate the data is plain numpy behind `DatasetInfo`
+`read_array` has passed its gate the data is plain numpy behind a `Schema`
 and every layer above is format-blind. It can never be converted **into**.
 
 ## Two kinds of determinism
@@ -48,6 +48,6 @@ parses, the schema conforms) before the single behavioral confirmation.
 This is why the byte-layout-AST idea was abandoned (trusted libraries already
 read production formats). The compile-time-verification idea found its home in the
 **query DSL**, which is now built: the interpreter (`planner.py`) static-checks
-each spec against the `DatasetInfo` schema *before any read* — a missing
+each spec against the source's schema *before any read* — a missing
 axis/variable or an out-of-bounds region raises with zero bulk data touched. See
 `vislang://instructions/roadmap`.

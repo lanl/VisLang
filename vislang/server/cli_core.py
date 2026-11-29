@@ -54,12 +54,12 @@ def _binding_offer(filepath, info):
     semantic binding via submit_binding. Returns '' when not applicable (not HDF5,
     binding force-disabled, or a binding is already frozen — then the listing
     above is already the rich one). Works for a remote source via the schema tree
-    the remote inspect already shipped (info._remote_schema_tree)."""
+    the remote inspect already shipped (info.schema_tree)."""
     if getattr(info, "filetype", None) != "HDF5" or os.environ.get("VISLANG_NO_BINDING"):
         return ""
     try:
         from vislang.formats import schema_binding
-        tree = getattr(info, "_remote_schema_tree", None)
+        tree = info.schema_tree
         if tree is not None:
             evidence = schema_binding.format_schema(tree)     # remote: no data moved
         elif is_remote(filepath):

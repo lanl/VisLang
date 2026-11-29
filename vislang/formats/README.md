@@ -10,7 +10,7 @@ format is; everything downstream is format-blind. A reader gets a
 | `series.py` | `describe_series` — a timeseries' `#N` labels in a few words (runs, steps, gaps); standard library only, shared with the ParaView panel |
 | `schema.py` | the reader interface: `Schema` and `Variable` (what `inspect` returns), `ReadRequest` (what a read is asked for) |
 | `adapters.py` | the Tier-0 trusted readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) and `NeedsAdapterError` |
-| `dataset_info.py` | `DatasetInfo`, the format-neutral schema every layer above reads, plus `geometry` and its narrowing algebra |
+| `dataset_info.py` | `SourceInfo`, what every layer above knows about a source before reading it (a reader's Schema plus the coordinate variables), and `geometry` with its narrowing algebra; also the legacy `DatasetInfo` older user readers return |
 | `user_adapters.py` | readers the user wrote by hand: load the adapters folder, add/remove/new, and the `which`/`test` checks behind `sieve adapter` |
 | `adapter_templates/` | the starter files `sieve adapter new` copies (`basic`, `hdf5`) |
 | `llm_adapter.py` | the Tier-1 handshake: gather evidence, conform a proposed reader, freeze it |
@@ -31,7 +31,7 @@ readers are chosen by a trust ladder, never by inspecting bytes and hoping:
 This ladder is for **reading**. Writing has no Tier 1 — `save()` dispatches to
 hand-written writers only — because a generated writer has no deterministic
 oracle the way a generated reader does. A Tier-1 format can be converted *out
-of* (past `DatasetInfo` nothing knows what a format is), never *into*.
+of* (past `Schema` nothing knows what a format is), never *into*.
 
 Tiers 2 and 3 are why the handshake exists. A session model may *propose* a
 reader or a binding; it never gets to bless one. `conform_and_freeze` runs the

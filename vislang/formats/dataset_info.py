@@ -1,3 +1,5 @@
+from dataclasses import dataclass, field
+
 import numpy as np
 
 
@@ -466,92 +468,83 @@ def _bound(v):
     return "open" if v is None else f"{v:g}"
 
 
-class DatasetInfo:
+@dataclass
+class SourceInfo:
     """What the pipeline knows about one source before reading it: the
-    reader's Schema of it, plus the coordinate variables inspect resolved.
-    Reading it produces a Cut (interpreter/cut.py)."""
-    
-    def __init__(self, filepath, filetype, variables, dimensions=None, attributes=None,
-                 itemsizes=None):
-        # Metadata (always populated by inspect)
-        self.filepath = filepath
-        self.filetype = filetype
-        self.variables = variables
-        self.dimensions = dimensions or {}
-        self.attributes = attributes or {}
-
-        # Per-variable element size in bytes (var -> itemsize), captured by inspect
-        # from the same header it already reads for shapes — no bulk read. Used by
-        # the cost estimator for honest byte math; absent means "unknown", and the
-        # estimator falls back to a 4-byte (float32) assumption. The extent
-        # catalog keeps it with the schema (catalog SCHEMA_VERSION 5), so a
-        # remote run priced from a cached schema uses the real element size.
-        self.itemsizes = itemsizes or {}
-
-        # Semantic role binding resolved by inspect: which variables are the
-        # spatial coordinates, as ('x','y','z'). None when the data has no
-        # explicit coordinate variables (e.g. a grid — its coordinates are
-        # implicit in the array shape). Like `dimensions`, this is modality-
-        # specific metadata, not a field every dataset fills.
-        self.positions = None
-
-        # Where this dataset sits in space, or None. Grids carry their geometry
-        # implicitly in the array shape, which is enough to READ them but not to
-        # WRITE one into a format that places its data in space (VTK). Shape:
-        #
-        #   {'kind': 'uniform', 'origin': (x,y,z), 'spacing': (dx,dy,dz)}
-        #   {'kind': 'structured', 'points': (nx,ny,nz,3) array}
-        #
-        # The second is a curvilinear grid (e.g. terrain-following), whose
-        # points no origin + spacing can describe. Inspect leaves `points` None
-        # (structured_pending(): they are bulk data); materialize reads them.
-        #
-        # None means index space — a legitimate result, and the honest one when
-        # the source header does not say. NEVER synthesize a source origin that
-        # was not in the file: the distinction is the same one _genericio_blocker
-        # exists to keep (a default the target format defines is fine; inventing
-        # metadata the source never stated is not). A consumer may default a
-        # missing origin to (0,0,0) itself, because index space IS a real
-        # vtkImageData; it may not claim the source said so.
-        #
-        # materialize() cuts this with the narrowing it applied, so a Cut
-        # reports where in the source it came from. That record is what makes
-        # save(..., '.vti') land in the right place.
-        self.geometry = None
-
-        # False only for a stand-in built from a schema that predates geometry
-        # (an old catalog entry): there `geometry = None` means "not reported",
-        # not "index space", so a region's coordinates cannot be decided from
-        # it. Every inspect of a real file leaves this True.
-        self.geometry_known = True
-
-        # How the reader finds each variable in the file, where that is not
-        # simply its name (an HDF5 dataset path, a FITS HDU and column).
-        self.variable_locations = {}
-
+    reader's Schema of it, flattened, plus the coordinate variables inspect
+    resolved. Reading it produces a Cut (interpreter/cut.py)."""
+    filepath: str
+    filetype: str                      # the reader's name: reads route back to it
+    variables: list
+    grid: tuple | None = None          # cells per axis, for a grid
+    rows: int | None = None            # rows of a point set or table
+    # Which variables are the spatial coordinates of a point set, as
+    # (x, y, z); None for a grid, whose coordinates are its indices.
+    positions: tuple | None = None
+    # Where the grid sits, or None: index space, the honest answer when the
+    # source does not say. NEVER synthesize an origin the file did not state.
+    #   {'kind': 'uniform', 'origin': (x,y,z), 'spacing': (dx,dy,dz)}
+    #   {'kind': 'structured', 'points': (nx,ny,nz,3) array}  (curvilinear)
+    # Inspect leaves a curvilinear grid's `points` None (they are bulk data,
+    # structured_pending()); they are read when a region needs them.
+    geometry: dict | None = None
+    attributes: dict = field(default_factory=dict)
+    # Bytes per value, by variable, from the header; the cost estimator
+    # assumes 4 where one is missing.
+    itemsizes: dict = field(default_factory=dict)
+    # How the reader finds a variable, where that is not simply its name
+    # (an HDF5 dataset path, a FITS HDU and column).
+    locations: dict = field(default_factory=dict)
+    # False only for a stand-in built from a catalog schema that predates
+    # geometry: there `geometry = None` means "not reported", not "index
+    # space", so a region's coordinates cannot be decided from it.
+    geometry_known: bool = True
+    # A remote HDF5's schema tree, kept for the binding offer (no copy needed).
+    schema_tree: dict | None = None
 
     @classmethod
     def from_schema(cls, filepath, filetype, schema):
-        """The DatasetInfo for a reader's Schema of `filepath`."""
-        dimensions = {}
-        if schema.grid is not None:
-            dimensions['grid'] = tuple(schema.grid)
-        if schema.rows is not None:
-            dimensions['particles'] = schema.rows
-        info = cls(filepath, filetype, schema.names, dimensions=dimensions,
+        """The SourceInfo for a reader's Schema of `filepath`."""
+        return cls(filepath, filetype, schema.names,
+                   grid=tuple(schema.grid) if schema.grid is not None else None,
+                   rows=schema.rows, geometry=schema.geometry,
                    attributes=dict(schema.attributes),
                    itemsizes={v.name: v.itemsize for v in schema.variables
-                              if v.itemsize is not None})
-        info.variable_locations = {v.name: v.location for v in schema.variables
-                                   if v.location is not None}
-        info.geometry = schema.geometry
-        return info
-    
+                              if v.itemsize is not None},
+                   locations={v.name: v.location for v in schema.variables
+                              if v.location is not None})
+
+    @classmethod
+    def from_wire(cls, uri, schema):
+        """The SourceInfo for a schema dict as a remote inspect reports it (and
+        the catalog stores it). Its `dimensions` key is the wire's shape."""
+        schema = schema or {}
+        dims = schema.get("dimensions") or {}
+        return cls(uri, schema.get("filetype", "remote"), list(schema.get("variables") or []),
+                   grid=tuple(dims["grid"]) if dims.get("grid") is not None else None,
+                   rows=dims.get("particles"),
+                   positions=tuple(schema["positions"]) if schema.get("positions") else None,
+                   geometry=geometry_from_descriptor(schema.get("geometry")),
+                   attributes=dict(schema.get("attributes") or {}),
+                   itemsizes=dict(schema.get("itemsizes") or {}),
+                   # A schema stored before geometry was reported says nothing
+                   # either way — not "index space".
+                   geometry_known="geometry" in schema)
+
+    def wire_dimensions(self):
+        """{'grid': shape, 'particles': rows}, the wire's form of grid and rows."""
+        dims = {}
+        if self.grid is not None:
+            dims["grid"] = tuple(self.grid)
+        if self.rows is not None:
+            dims["particles"] = self.rows
+        return dims
+
     def _region_coords_text(self):
         """What a region()'s numbers mean on this data — the line an author
         needs to write one in the coordinates ParaView will show."""
-        grid = (self.dimensions or {}).get("grid")
-        if self.positions or "particles" in (self.dimensions or {}):
+        grid = self.grid
+        if self.positions or self.rows is not None:
             return "world (the position variables)"
         if not grid:
             return None
@@ -579,30 +572,36 @@ class DatasetInfo:
                 "(coords='cells' for indices)")
 
     def __str__(self):
-        output = []
-        output.append(f"File: {self.filepath}")
-        output.append(f"Type: {self.filetype}")
-        
-        # Show inspection info
-        output.append(f"\nAvailable Variables ({len(self.variables)}):")
-        for var in self.variables:
-            output.append(f"  - {var}")
-        
-        if self.dimensions:
-            output.append(f"\nDimensions:")
-            for dim, size in self.dimensions.items():
-                output.append(f"  - {dim}: {size}")
-
+        output = [f"File: {self.filepath}", f"Type: {self.filetype}",
+                  f"\nAvailable Variables ({len(self.variables)}):"]
+        output += [f"  - {var}" for var in self.variables]
+        dims = self.wire_dimensions()
+        if dims:
+            output.append("\nDimensions:")
+            output += [f"  - {dim}: {size}" for dim, size in dims.items()]
         if self.positions:
             output.append(f"\nCoordinates: {self.positions}")
-
         region_line = self._region_coords_text()
         if region_line:
             output.append(f"\nregion() coordinates: {region_line}")
-
         if self.attributes:
-            output.append(f"\nAttributes:")
-            for attr, value in self.attributes.items():
-                output.append(f"  - {attr}: {value}")
-        
+            output.append("\nAttributes:")
+            output += [f"  - {attr}: {value}" for attr, value in self.attributes.items()]
         return "\n".join(output)
+
+
+class DatasetInfo:
+    """What a reader's inspect() returned before Schema existed. Kept only so
+    readers written against that template still load: inspect.as_schema turns
+    one into a Schema. Nothing in the pipeline uses it."""
+
+    def __init__(self, filepath, filetype, variables, dimensions=None, attributes=None,
+                 itemsizes=None):
+        self.filepath = filepath
+        self.filetype = filetype
+        self.variables = variables
+        self.dimensions = dimensions or {}
+        self.attributes = attributes or {}
+        self.itemsizes = itemsizes or {}
+        self.variable_locations = {}
+        self.geometry = None

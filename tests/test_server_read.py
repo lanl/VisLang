@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.dataset_info import SourceInfo
 from vislang.interpreter.narrowing import Narrowing, AxisRange, Coarsen, VoxelMask, Predicate
 import vislang.interpreter.estimate as E
 
@@ -37,7 +37,7 @@ def check(name, cond, detail=""):
 
 
 def info(filetype, shape=CHANNEL, variables=("u",), itemsize=8):
-    return DatasetInfo("f", filetype, list(variables), dimensions={"grid": shape},
+    return SourceInfo("f", filetype, list(variables), grid=shape,
                        itemsizes={v: itemsize for v in variables})
 
 
@@ -120,7 +120,7 @@ def test_estimate():
     check("a threshold's variable is read too, though it is not sent",
           abs(em.server_read_mb - 2 * 64 ** 3 * 8 / _MB) < 1e-9
           and abs(em.read_mb - 64 ** 3 * 8 / _MB) < 1e-9, (em.server_read_mb, em.read_mb))
-    fetch = E.estimate_plan_cost(info=DatasetInfo("f", "remote", []), narrowing=None,
+    fetch = E.estimate_plan_cost(info=SourceInfo("f", "remote", []), narrowing=None,
                                  site="remote", read_mb_override=500.0)
     check("a whole-file fetch reads the file it copies", fetch.server_read_mb == 500.0)
 

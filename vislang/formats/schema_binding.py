@@ -26,7 +26,7 @@ import os
 import json
 import hashlib
 
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.dataset_info import SourceInfo
 from vislang.formats.schema import Schema, Variable
 
 def _bindings_dir():
@@ -320,7 +320,7 @@ def has_cached_binding(filepath):
 def verify_and_freeze_binding(filepath, binding, schema=None):
     """The `submit_binding` trust step: verify a session-model-proposed binding
     against the file's OWN schema (the deterministic oracle), freeze it keyed by
-    the schema signature, and return the enriched DatasetInfo. `binding` may be a
+    the schema signature, and return the enriched SourceInfo. `binding` may be a
     dict or a JSON string (fenced or bare). Raises ValueError on any violation —
     nothing is frozen — so the model can fix the binding and resubmit.
 
@@ -338,7 +338,7 @@ def verify_and_freeze_binding(filepath, binding, schema=None):
         schema = extract_schema(filepath)
     verify_binding(binding, schema)                     # oracle: raises on violation
     save_cached_binding(schema_signature(schema), schema, binding)
-    return DatasetInfo.from_schema(filepath, "HDF5", build_schema(schema, binding))
+    return SourceInfo.from_schema(filepath, "HDF5", build_schema(schema, binding))
 
 
 # ---------------------------------------------------------------------------

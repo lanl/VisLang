@@ -127,8 +127,8 @@ def test_npz_reader():
              label=np.array(["run7"]), sieve_provenance=np.array("x"))
     info = inspect_file(g)
     check("npz: Tier-0 reader", info.filetype == "npz", info.filetype)
-    check("npz: one shared 3-D shape is a grid", info.dimensions == {"grid": (4, 5, 6)},
-          info.dimensions)
+    check("npz: one shared 3-D shape is a grid",
+          info.grid == (4, 5, 6) and info.rows is None, (info.grid, info.rows))
     check("npz: vx/vy/vz on a grid are not taken for coordinates", info.positions is None,
           info.positions)
     check("npz: scalars are attributes, sieve_* hidden",
@@ -142,8 +142,8 @@ def test_npz_reader():
              z=rng.uniform(0, 10, 50), mass=np.arange(50.0))
     info = inspect_file(p)
     check("npz: equal-length columns are particles",
-          info.dimensions == {"particles": 50} and info.positions == ("x", "y", "z"),
-          (info.dimensions, info.positions))
+          info.rows == 50 and info.grid is None and info.positions == ("x", "y", "z"),
+          (info.rows, info.positions))
     run(save(region(source(p), x=(0, 5)), os.path.join(d, "parts_cut.npz")))
     with np.load(os.path.join(d, "parts_cut.npz")) as z:
         check("npz: a point box on particles", (z["x"] <= 5).all() and len(z["x"]) > 0)
@@ -151,7 +151,8 @@ def test_npz_reader():
     m = os.path.join(d, "mixed.npz")
     np.savez(m, a=np.zeros((4, 4, 4)), b=np.zeros(10))
     info = inspect_file(m)
-    check("npz: mixed shapes get no dimension", info.dimensions == {}, info.dimensions)
+    check("npz: mixed shapes get no dimension", info.grid is None and info.rows is None,
+          (info.grid, info.rows))
     raises("npz: region refuses an unknown shape rather than guess",
            lambda: run(save(region(source(m), x=(0, 2)), os.path.join(d, "m.npz"))),
            "grid dimensions")

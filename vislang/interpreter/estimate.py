@@ -79,7 +79,6 @@ def estimate_render_cost(filepath, budget_mb=256):
     info = inspect_source(filepath, allow_fetch=False)
     file_mb = _on_disk_mb(filepath)
 
-    dims = info.dimensions or {}
     report = {
         'filepath': filepath,
         'filetype': info.filetype,
@@ -90,11 +89,11 @@ def estimate_render_cost(filepath, budget_mb=256):
         'recommended_spec': None,       # the spec line to paste into spec.py
     }
 
-    grid = dims.get('grid')
-    if isinstance(grid, (tuple, list)) and len(grid) == 3:
+    grid = info.grid
+    if grid is not None and len(grid) == 3:
         _estimate_grid(report, info, tuple(grid), budget_mb)
-    elif 'particles' in dims:
-        _estimate_particles(report, info, dims['particles'], budget_mb)
+    elif info.rows is not None:
+        _estimate_particles(report, info, info.rows, budget_mb)
     else:
         report['modality'] = 'unknown'
         report['payload_mb'] = None
@@ -189,7 +188,7 @@ def format_estimate(report):
 # Plan cost estimate + budget gate
 # ===========================================================================
 # Unlike estimate_render_cost (whole-file, pre-spec), this consumes the LOWERED
-# plan — a DatasetInfo (metadata only) plus the fused Narrowing — so it knows the
+# plan — a SourceInfo (metadata only) plus the fused Narrowing — so it knows the
 # actually-selected shape, project set, timestep count, and site. It reads NO
 # bulk data. Local and remote are asymmetric (see the plan file):
 #   - LOCAL: cost is disk -> memory. We can't know disk speed without fabricating
@@ -404,8 +403,7 @@ def estimate_plan_cost(*, info, narrowing, site, n_timesteps=1, sink_kind=None,
                      enables a time band; without it, bytes only.
     """
     notes = []
-    dims = info.dimensions or {}
-    grid = dims.get('grid')
+    grid = info.grid
     read_set = _read_set(info, narrowing)
 
     if isinstance(grid, (tuple, list)) and len(grid) == 3:
@@ -414,9 +412,9 @@ def estimate_plan_cost(*, info, narrowing, site, n_timesteps=1, sink_kind=None,
         selected = _selected_grid_cells(narrowing, grid)
         full = grid[0] * grid[1] * grid[2]
         kept = _coarsened_cells(narrowing, grid)
-    elif 'particles' in dims:
+    elif info.rows is not None:
         modality = 'points'
-        full = dims['particles']
+        full = info.rows
         selected = _selected_particles(narrowing, full)
     else:
         modality, selected, full = 'unknown', None, None
@@ -588,7 +586,7 @@ def estimate_boxes_cost(*, info, boxes, site, n_timesteps=1, sink_kind=None,
             caps = adapter_capabilities(info)
         except Exception:
             pass
-        if _reads_whole(caps) or 'particles' in (info.dimensions or {}):
+        if _reads_whole(caps) or info.rows is not None:
             reads = [e.server_read_mb for e, _ in parts if e.server_read_mb is not None]
             server_read_mb = max(reads) * n if reads else None
         else:

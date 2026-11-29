@@ -16,7 +16,7 @@ where the library allows. `load` left the spec grammar to become an executor ste
 physical ops.
 
 The static check *is* the "verify the query against the schema before any read"
-idea — typed against `DatasetInfo`, raising on a missing axis/variable or an
+idea — typed against `SourceInfo`, raising on a missing axis/variable or an
 out-of-bounds range with no bulk read. See `vislang://instructions/soundness`.
 
 ## Format conversion and VTK — now realized
@@ -29,7 +29,7 @@ connectivity-aware `region`/`subsample`.
 
 This needed **no interpreter change**: the narrowing layer was already
 format-blind and branches on modality, not filetype. What it did need was
-`DatasetInfo.geometry` (origin + spacing, optional, never synthesized) and for
+a `geometry` on the source (origin + spacing, optional, never synthesized) and for
 `materialize` to shift it by the narrowing it applied, so a cropped block reports
 where in the source it came from and lands in the right place in world space.
 
@@ -125,5 +125,5 @@ Still open:
 
 ## Guiding constraints (unchanged)
 Keep the soundness gate (`vislang://instructions/soundness`) in front of every new
-LLM use, and keep `DatasetInfo` as the format boundary so new formats and new
+LLM use, and keep `Schema` as the format boundary so new formats and new
 query features compose without touching each other.

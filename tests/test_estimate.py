@@ -15,7 +15,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.dataset_info import SourceInfo
 from vislang.interpreter.narrowing import Narrowing, AxisRange
 import vislang.interpreter.estimate as E
 
@@ -34,7 +34,7 @@ def approx(a, b, tol=1e-6):
 
 
 def grid_info(shape=(100, 100, 100), itemsize=4, filetype="HDF5", var="temp"):
-    return DatasetInfo("f.h5", filetype, [var], dimensions={"grid": shape},
+    return SourceInfo("f.h5", filetype, [var], grid=shape,
                        itemsizes={var: itemsize})
 
 
@@ -73,14 +73,14 @@ def main():
     check("dtype_uint8_quarter", approx(e1.read_mb, expect / 4))
 
     # -- missing itemsize -> 4-byte fallback + a note --------------------------
-    info_nodt = DatasetInfo("f.h5", "HDF5", ["temp"], dimensions={"grid": (10, 10, 10)})
+    info_nodt = SourceInfo("f.h5", "HDF5", ["temp"], grid=(10, 10, 10))
     en = E.estimate_plan_cost(info=info_nodt, narrowing=Narrowing(project=("temp",)),
                               site="local")
     check("missing_dtype_fallback", approx(en.read_mb, 10 * 10 * 10 * 4 / _MB))
     check("missing_dtype_noted", any("dtype" in n for n in en.notes))
 
     # -- non-reducible full-column read (GenericIO): read=full, output=selected -
-    part = DatasetInfo("f.gio", "GenericIO", ["x"], dimensions={"particles": 1_000_000},
+    part = SourceInfo("f.gio", "GenericIO", ["x"], rows=1_000_000,
                        itemsizes={"x": 4})
     # subsample to 1/10 via a particle_index slice (every 10th)
     nwp = Narrowing(particle_index=slice(None, None, 10), total_particles=1_000_000,
@@ -96,7 +96,7 @@ def main():
     mask = np.zeros(1000, dtype=bool)
     mask[:250] = True
     nwm = Narrowing(particle_index=mask, total_particles=1000, project=("x",))
-    partk = DatasetInfo("f.gio", "GenericIO", ["x"], dimensions={"particles": 1000},
+    partk = SourceInfo("f.gio", "GenericIO", ["x"], rows=1000,
                         itemsizes={"x": 4})
     em = E.estimate_plan_cost(info=partk, narrowing=nwm, site="local")
     check("particle_bool_mask_count", approx(em.output_mb, 250 * 4 / _MB))

@@ -23,7 +23,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vislang.runtime import provenance
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.dataset_info import SourceInfo
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import (source, region, fields, save, subsample, threshold,
                                timesteps, coarsen)
@@ -164,7 +164,7 @@ def test_suppressed_when_detached():
     with h5py.File(out) as f:
         check("detached_embeds_nothing", "sieve_provenance" not in f.attrs)
     check("detached_record_is_none",
-          provenance.record(DatasetInfo("x", "HDF5", []), out, "hdf5") is None)
+          provenance.record(SourceInfo("x", "HDF5", []), out, "hdf5") is None)
 
     # With the switch off, an open run still emits nothing.
     os.environ["VISLANG_PROVENANCE"] = "0"
@@ -646,8 +646,7 @@ def test_netcdf():
     # dimension datasets netcdf-c materializes must not appear as variables.
     info = inspect_file(out)
     check("nc_readback_variables_only", info.variables == ["rho"], info.variables)
-    check("nc_readback_grid", info.dimensions.get("grid") == (4, 10, 12),
-          info.dimensions)
+    check("nc_readback_grid", info.grid == (4, 10, 12), info.grid)
     rec = provenance.record_for(out)
     check("nc_record_readable", rec is not None)
     check("nc_explains_dims", "dimensions x, y, z in Sieve's index order"

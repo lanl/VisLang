@@ -121,7 +121,7 @@ def _describe_schema(info, where):
     pos = (f", positions={tuple(info.positions)}"
            if getattr(info, "positions", None) else "")
     return (f"inspect {where} → {info.filetype}: vars={list(info.variables)}, "
-            f"dims={info.dimensions or {}}{pos}")
+            f"dims={info.wire_dimensions()}{pos}")
 
 
 def _normalize_remote(uri):
@@ -172,7 +172,7 @@ def _remote_fetch_gate(uri, sink, terminal, steps, approved, fallback=False):
     try:
         from vislang.remote.download import (establish_connection, remote_stat,
                                   measure_bandwidth, _parse_remote)
-        from vislang.formats.dataset_info import DatasetInfo
+        from vislang.formats.dataset_info import SourceInfo
         from vislang.interpreter.estimate import estimate_plan_cost
         norm = _normalize_remote(uri)
         _, _, remote_path = _parse_remote(norm)
@@ -182,7 +182,7 @@ def _remote_fetch_gate(uri, sink, terminal, steps, approved, fallback=False):
             return None
         size_mb = st[0] / (1024 ** 2)
         net_bw = measure_bandwidth(conn)
-        stub = DatasetInfo(uri, "remote", [])
+        stub = SourceInfo(uri, "remote", [])
         est = estimate_plan_cost(info=stub, narrowing=None, site="remote",
                                  read_mb_override=size_mb, net_bw_bps=net_bw,
                                  sink_kind=(sink.kind if sink is not None else None))
@@ -286,7 +286,7 @@ def _modality(info):
     'grid'. Decides how region/subsample/threshold lower."""
     if getattr(info, "positions", None):
         return "particles"
-    if "particles" in (info.dimensions or {}):
+    if info.rows is not None:
         return "particles"
     return "grid"
 
@@ -303,7 +303,7 @@ def _grid_ranges(region_nodes, subsample_nodes, grid):
     """Fuse grid region crops + subsample strides into one [a:b:k] per axis.
     Both are structural index-space directives on the ORIGINAL grid, so they
     compose order-free by convention (the stride anchors at the crop start).
-    `grid` is the grid shape (info.dimensions['grid']); the extent catalog reuses
+    `grid` is the grid shape (info.grid); the extent catalog reuses
     this same routine to key cached grid extents, so a cached slice is identical
     to a fresh remote reduce (my_catalog._fuse_forms)."""
     if not (region_nodes or subsample_nodes):
@@ -873,7 +873,7 @@ def _boxes_at(info, middle, label, steps, tag=None):
     # Every region in this file's own coordinates first: a grid's world box
     # becomes the cells it selects, so a moving box below is cut in cells.
     middle = resolve_regions(info, middle, steps, label=label)
-    grid = (info.dimensions or {}).get("grid") if _modality(info) == "grid" else None
+    grid = info.grid if _modality(info) == "grid" else None
     out, boxes = [], []
     for n in middle:
         if isinstance(n, RegionNode) and n.per_step and grid is not None \
@@ -938,7 +938,7 @@ def _check_boxes(info, middles, plan, own_info=None):
     from vislang.interpreter.track import box_for_step, per_step_regions
 
     def grid_of(i):
-        return (i.dimensions or {}).get("grid") if _modality(i) == "grid" else None
+        return i.grid if _modality(i) == "grid" else None
 
     def check(i, n, lab):
         # The box in the file's own coordinates, then cut: a world box this
@@ -1066,7 +1066,7 @@ def _lower(info, middle, steps, label=None):
             if modality != "grid":
                 raise ValueError("coarsen applies to grids (blocks of cells); this "
                                  "dataset is point data — use subsample")
-            grid = (info.dimensions or {}).get("grid") or ()
+            grid = info.grid or ()
             factors = [1] * len(grid)
             if node.uniform is not None:
                 factors = [int(node.uniform)] * len(grid)
@@ -1100,14 +1100,14 @@ def _lower(info, middle, steps, label=None):
     # --- fuse the structural layer into one Narrowing ------------------------
     if modality == "grid":
         ranges = _grid_ranges(grid_region_nodes, grid_subsample_nodes,
-                              (info.dimensions or {}).get("grid"))
+                              info.grid)
         echo = {}
         if ranges:
             echo["grid_ranges"] = [(r.start, r.stop, r.step) for r in ranges]
         narrowing = Narrowing(grid_ranges=ranges,
                               positions=getattr(info, "positions", None))
     else:
-        total = (info.dimensions or {}).get("particles", 0)
+        total = info.rows or 0
         echo, rows = {}, None
         if pushdown_subsample is not None:
             f = pushdown_subsample.uniform
@@ -1304,7 +1304,7 @@ def _box_lines(info, middle, labels, limit=12):
     shares its grid shape). Shows the first `limit` timesteps."""
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.track import box_for_step, per_step_regions
-    grid = (info.dimensions or {}).get("grid") if _modality(info) == "grid" else None
+    grid = info.grid if _modality(info) == "grid" else None
     lines = []
     for n in per_step_regions(middle):
         n = resolve_regions(info, [n])[0]
@@ -1328,7 +1328,7 @@ def _tag_box_lines(info, tagged, plan, limit=8):
     `limit` of each tag), or its one box on a file."""
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.track import box_for_step, tag_names, tag_view
-    grid = (info.dimensions or {}).get("grid") if _modality(info) == "grid" else None
+    grid = info.grid if _modality(info) == "grid" else None
     tagged = resolve_regions(info, [tagged])[0]
     if grid is not None and tagged.coords != "index":
         return ["named boxes: world coordinates, placed on each file's points "
@@ -1558,7 +1558,7 @@ def _fetch_remote_series(src, middle, ts_nodes, sink, terminal, steps, approved,
     Returns (held result, None) when the fetch is over budget and not
     `approved`, else (None, local folder). `fallback` marks a fetch the run fell
     back to (its hold asks for allow_fetch, approval.py)."""
-    from vislang.formats.dataset_info import DatasetInfo
+    from vislang.formats.dataset_info import SourceInfo
     from vislang.formats.inspect import remote_timestep_files_stat
     from vislang.interpreter.estimate import estimate_plan_cost
     from vislang.remote.download import (establish_connection, transfer, _parse_remote,
@@ -1583,7 +1583,7 @@ def _fetch_remote_series(src, middle, ts_nodes, sink, terminal, steps, approved,
     size_mb = sum(f[2] for f in files) / (1024 ** 2)
     steps.append(f"fetch {len(files)} timestep file(s), {size_mb:.0f} MiB "
                  f"(only the timesteps the request reads)")
-    est = estimate_plan_cost(info=DatasetInfo(src.uri, "remote", []), narrowing=None,
+    est = estimate_plan_cost(info=SourceInfo(src.uri, "remote", []), narrowing=None,
                              site="remote", read_mb_override=size_mb,
                              net_bw_bps=measure_bandwidth(conn),
                              sink_kind=(sink.kind if sink is not None else None))

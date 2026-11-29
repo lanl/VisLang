@@ -77,8 +77,7 @@ def test():
     info = inspect_file(uneven)
     check("inspect: the three fields, not the coordinate variables",
           sorted(info.variables) == sorted(NAMES), info.variables)
-    check("inspect: one grid of the fields' shape", info.dimensions.get("grid") == SHAPE,
-          info.dimensions)
+    check("inspect: one grid of the fields' shape", info.grid == SHAPE, info.grid)
     check("inspect: item sizes from the header", info.itemsizes == {n: 4 for n in NAMES},
           info.itemsizes)
     check("inspect: each axis described, uneven ones said so",

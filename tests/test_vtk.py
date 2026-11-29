@@ -20,7 +20,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from vislang.formats.dataset_info import (DatasetInfo, uniform_geometry,
+from vislang.formats.dataset_info import (SourceInfo, uniform_geometry,
                                           geometry_from_edges, narrowed_geometry)
 from vislang.interpreter.narrowing import AxisRange
 from vislang.formats.schema import EVERYTHING
@@ -208,7 +208,7 @@ def test_roi_alignment():
 
     # A source grid with a real world position, narrowed the way a spec would:
     # region(x=(2,8)) + subsample(x=2).
-    src = DatasetInfo("src", "HDF5", ["rho"], dimensions={"grid": (10, 10, 10)})
+    src = SourceInfo("src", "HDF5", ["rho"], grid=(10, 10, 10))
     src.geometry = uniform_geometry((100.0, 200.0, 300.0), (2.0, 2.0, 2.0))
     full = np.arange(1000, dtype=np.float32).reshape(10, 10, 10)
 
@@ -340,7 +340,7 @@ def test_reader():
     check("dispatch_vti_to_vtk", isinstance(get_adapter(vti), VTKAdapter))
     info = inspect_file(vti)
     check("read_filetype", info.filetype == "VTK", info.filetype)
-    check("read_dimensions", info.dimensions == {"grid": (3, 4, 5)}, info.dimensions)
+    check("read_dimensions", info.grid == (3, 4, 5), info.grid)
     check("read_geometry",
           info.geometry == {"kind": "uniform", "origin": (1.0, 2.0, 3.0),
                             "spacing": (0.5, 0.5, 0.5)}, info.geometry)
@@ -368,7 +368,7 @@ def test_reader():
     vtp = os.path.join(TMP, "read.vtp")
     pts.save(vtp)
     pinfo = inspect_file(vtp)
-    check("read_points_dimensions", pinfo.dimensions == {"particles": 5})
+    check("read_points_dimensions", pinfo.rows == 5)
     check("read_points_positions", pinfo.positions == ("x", "y", "z"), pinfo.positions)
 
     # An unstructured mesh is refused with a message naming the scope limit.
@@ -400,7 +400,7 @@ def test_reader():
 
 def test_selective_read():
     """An appended XML file is inspected from its header alone and read one
-    array at a time: the header-only DatasetInfo equals the one a full read
+    array at a time: the header-only SourceInfo equals the one a full read
     builds, a selected read returns the full read's values, the positions come
     from the same read, a caller's in-place edit never reaches the kept read,
     and the estimate prices the selected arrays plus the positions."""
@@ -437,7 +437,7 @@ def test_selective_read():
         w.Write()
     ap = paths["appended"]
 
-    full = DatasetInfo.from_schema(ap, "VTK", A.VTKAdapter()._inspect_mesh(ap, pv.read(ap)))
+    full = SourceInfo.from_schema(ap, "VTK", A.VTKAdapter()._inspect_mesh(ap, pv.read(ap)))
     A._VTK_LAST.clear()
     real_read = pv.read
     pv.read = lambda *a, **k: (_ for _ in ()).throw(AssertionError("bulk read in inspect"))
@@ -446,7 +446,7 @@ def test_selective_read():
     finally:
         pv.read = real_read
     check("sel_inspect_reads_no_bulk", A._VTK_LAST == {}, A._VTK_LAST)
-    same = (meta.variables == full.variables and meta.dimensions == full.dimensions
+    same = (meta.variables == full.variables and meta.grid == full.grid and meta.rows == full.rows
             and meta.itemsizes == full.itemsizes and meta.geometry == full.geometry
             and {k: v for k, v in meta.attributes.items() if k != "vtk_appended"}
             == full.attributes)

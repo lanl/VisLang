@@ -168,7 +168,7 @@ def _inspect_report(path):
         "vislang_exec": PLAN_VERSION, "ok": True, "needs_adapter": False,
         "schema": {
             "variables": list(info.variables),
-            "dimensions": dict(info.dimensions or {}),
+            "dimensions": info.wire_dimensions(),
             "positions": list(info.positions) if info.positions else None,
             "attributes": _jsonable_attrs(info.attributes),
             # Bytes per element, for the caller's cost estimate (honest byte
@@ -268,7 +268,7 @@ def _run_single(text, out):
         "out": out,
         "schema": {
             "variables": list(info.variables),
-            "dimensions": dict(info.dimensions or {}),
+            "dimensions": info.wire_dimensions(),
             "positions": list(info.positions) if info.positions else None,
             "filetype": info.filetype,
             # The caller stores this schema over the login-node one, so leaving
@@ -417,14 +417,14 @@ def _run_folder_delta(text, manifest_path, outdir, dedupe_geometry=False):
                 info = inspect_file(path, positions=src_node.positions)
                 if schema is None:
                     schema = {"variables": list(info.variables),
-                              "dimensions": dict(info.dimensions or {}),
+                              "dimensions": info.wire_dimensions(),
                               "positions": list(info.positions) if info.positions else None,
                               "filetype": info.filetype,
                               "attributes": _jsonable_attrs(info.attributes),
                               "geometry": _geometry_desc(info),
                               "itemsizes": {k: int(v) for k, v in
                                             (info.itemsizes or {}).items()}}
-                grid = "grid" in (info.dimensions or {})
+                grid = info.grid is not None
                 units = []                       # (tag, keep, columns to read, send geometry)
                 for tag, keep in pieces:
                     cols = None if keep is None else [v for v in keep if v != GEOMETRY_KEY]

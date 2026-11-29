@@ -99,7 +99,7 @@ def _resolve(info, node, steps, read_points, label, convert):
     geometry = _geometry(info, read_points) if convert else None
     if geometry is None:
         return dataclasses.replace(node, coords="world")   # resolved where read
-    grid = tuple(int(v) for v in info.dimensions["grid"])
+    grid = tuple(int(v) for v in info.grid)
     if node.tagged:
         tags = tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,
                                             label, f"box {t!r}"))
@@ -141,7 +141,7 @@ def _cells_to_index(info, node, steps, label):
     if not in_cells(geometry) or (all(v == 0 for v in geometry["origin"])
                                   and all(v == 1 for v in geometry["spacing"])):
         return dataclasses.replace(node, coords="index")
-    grid = tuple(int(v) for v in info.dimensions["grid"])
+    grid = tuple(int(v) for v in info.grid)
     o, s = geometry["origin"], geometry["spacing"]
     if node.tagged:
         tags = tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,

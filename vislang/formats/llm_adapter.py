@@ -14,8 +14,8 @@ second API/model and no API key:
            inspect(filepath)              -> metadata dict
            read_array(filepath, location) -> one full numpy array
        It never writes load(): all selection/subsampling/orchestration is the
-       framework's universal load below, shared by every generated adapter. The
-       DatasetInfo is the format boundary — once inspect() fills it, downstream
+       framework's universal load, shared by every reader. The wrapper turns
+       inspect()'s dict into a Schema — the format boundary — and downstream
        logic is format-blind.
     3. the model calls the `submit_adapter` tool -> conform_and_freeze() here:
        exec the module, run inspect() on the real file and validate the result,

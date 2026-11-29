@@ -304,10 +304,8 @@ def validate_narrowing(info, n):
     NOTE: `info` must carry the FULL inspected variable list (pre-projection) —
     a threshold/bbox may reference a variable outside `project` (read for the
     mask, dropped after)."""
-    dims = info.dimensions or {}
-
     if n.grid_ranges is not None:
-        grid = dims.get('grid')
+        grid = info.grid
         if not (isinstance(grid, (tuple, list)) and len(grid) == len(n.grid_ranges)):
             raise ValueError(f"region/subsample: dataset grid {grid!r} does not have "
                              f"{len(n.grid_ranges)} axes")

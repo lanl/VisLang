@@ -16,9 +16,9 @@ import re
 
 import numpy as np
 
-from vislang.formats.dataset_info import (DatasetInfo, geometry_from_edges,  # noqa: F401
-                                          geometry_from_arrays, structured_geometry,
-                                          structured_pending, uniform_geometry)
+from vislang.formats.dataset_info import (geometry_from_edges, geometry_from_arrays,
+                                          structured_geometry, structured_pending,
+                                          uniform_geometry)
 from vislang.formats.schema import Schema, Variable
 
 
@@ -1311,7 +1311,7 @@ def get_adapter(filepath, skip_user=False):
 
 
 def _adapter_for_name(name):
-    """The adapter (class or generated instance) whose name a DatasetInfo
+    """The adapter (class or generated instance) whose name a SourceInfo
     carries as its filetype, or None."""
     adapter = _BY_NAME.get(name)
     if adapter is not None:
@@ -1324,7 +1324,7 @@ def _adapter_for_name(name):
 
 
 def adapter_capabilities(dataset_info):
-    """{flag: bool} for the adapter behind a DatasetInfo — lets the planner
+    """{flag: bool} for the adapter behind a SourceInfo — lets the planner
     report/decide pushdown without instantiating a reader."""
     found = _adapter_for_name(dataset_info.filetype)
     cls = (found if isinstance(found, type) else type(found)) if found is not None \
@@ -1339,7 +1339,7 @@ def adapter_capabilities(dataset_info):
 
 
 def get_adapter_for_info(dataset_info):
-    """Return the adapter that produced a given DatasetInfo (route load back)."""
+    """Return the adapter that produced a given SourceInfo (route load back)."""
     found = _adapter_for_name(dataset_info.filetype)
     if found is not None:
         return found() if isinstance(found, type) else found

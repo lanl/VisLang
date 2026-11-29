@@ -1,7 +1,8 @@
-"""The format boundary: files in, `DatasetInfo` out.
+"""The format boundary: files in, `SourceInfo` out.
 
-This is the only layer that knows what a file format is. Everything downstream
-reads `DatasetInfo` and is format-blind.
+This is the only layer that knows what a file format is. A reader reports a
+`Schema` and is handed a `ReadRequest` (schema.py); inspect turns the Schema
+into the `SourceInfo` everything downstream reads, format-blind.
 
 Readers are chosen by a trust ladder, never by guessing at bytes:
 

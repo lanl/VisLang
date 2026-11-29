@@ -78,7 +78,7 @@ never *into* one — there is no oracle for a generated writer), and conversion
 **never resamples** (grid↔points raises; that is a computation, not a format
 change). VTK covers grids (ImageData/Rectilinear/Structured) and point sets
 (PolyData); `.vtu` is refused in both directions. A cropped grid carries
-`DatasetInfo.geometry` — origin+spacing for a uniform grid, or every point's
+a `geometry` (on `SourceInfo`, then the `Cut`) — origin+spacing for a uniform grid, or every point's
 position for a curvilinear one (a `.vts`, e.g. terrain-following, whose z
 differs per column) — never synthesized in physical units, cut by the narrowing
 in `materialize`. A grid that states no geometry (HDF5, raw) is placed in its
@@ -162,7 +162,7 @@ the rule that layer owns — read those first when working inside a folder.
   shape or row count, geometry, attributes) and its `read_part` is handed a
   `ReadRequest` (a grid box and/or rows), nothing else. `inspect.py`
   `inspect_file` → `adapters.get_adapter` (the trust ladder) → the reader's
-  `Schema` → `DatasetInfo.from_schema` in `dataset_info.py` (what the rest of
+  `Schema` → `SourceInfo.from_schema` in `dataset_info.py` (what the rest of
   the pipeline carries; it also owns `geometry` and its narrowing algebra).
   `adapters.py` holds the Tier-0 readers (yt, VTK, HDF5, netCDF-3, FITS,
   GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model

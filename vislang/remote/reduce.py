@@ -59,7 +59,7 @@ import vislang.runtime.timing as timing        # per-phase seconds/bytes -> timi
 import vislang.runtime.provenance as provenance  # the derivation record -> the artifact
 from vislang.interpreter.approval import Approval
 from vislang.interpreter.cut import Cut
-from vislang.formats.dataset_info import (DatasetInfo, GEOMETRY_KEY, decode_geometry,
+from vislang.formats.dataset_info import (SourceInfo, GEOMETRY_KEY, decode_geometry,
                                           encode_geometry, geometry_from_arrays,
                                           geometry_from_descriptor)
 from vislang.remote.catalog import ExtentCatalog, make_source_id, _grid_ranges_of
@@ -604,24 +604,12 @@ def _row_cutting(narrowing):
 
 
 def _info_from_schema(uri, schema):
-    """A DatasetInfo standing in for the remote source, built from the schema the
+    """A SourceInfo standing in for the remote source, built from the schema the
     remote itself reported. Not a guess: `_prime_schema` obtained it by running
     the inspect next to the data (same binding mode the reducer will use) and the
     catalog stored it under a size+mtime+header identity, so if the file changed
     the identity changed and the schema was re-read."""
-    from vislang.formats.inspect import _dims_from_json
-    info = DatasetInfo(uri, (schema or {}).get("filetype", "remote"),
-                       list((schema or {}).get("variables") or []),
-                       dimensions=_dims_from_json((schema or {}).get("dimensions") or {}),
-                       attributes=dict((schema or {}).get("attributes") or {}),
-                       itemsizes=dict((schema or {}).get("itemsizes") or {}))
-    info.positions = (tuple(schema["positions"])
-                      if (schema or {}).get("positions") else None)
-    # Where the grid sits, as the remote inspect described it. A schema stored
-    # before that was reported says nothing either way — not "index space".
-    info.geometry = geometry_from_descriptor((schema or {}).get("geometry"))
-    info.geometry_known = "geometry" in (schema or {})
-    return info
+    return SourceInfo.from_wire(uri, schema)
 
 
 def _resolve_on_host(src, prefix, schema, steps, convert=True):
@@ -660,7 +648,7 @@ def _check_before_shipping(src, prefix, schema, steps, label=None):
     info = _info_from_schema(src.uri, schema)
     narrowing, _pending = _lower(info, prefix, [], label=label)   # steps discarded; see below
     steps.append(f"static check: request valid against the cached schema "
-                 f"({len(info.variables)} vars, dims={info.dimensions or {}})")
+                 f"({len(info.variables)} vars, dims={info.wire_dimensions()})")
     return narrowing
 
 
@@ -731,7 +719,7 @@ def _reduce_estimate(src, key, schema, missing, conn, steps, narrowing=None,
 
     # No estimable shape -> a bare stub, so estimate_plan_cost reports read_mb
     # None (modality unknown) rather than pricing the whole grid.
-    est = estimate_plan_cost(info=info or DatasetInfo(src.uri, "remote", []),
+    est = estimate_plan_cost(info=info or SourceInfo(src.uri, "remote", []),
                              narrowing=narrowing, site="remote",
                              wire_vars=wire_vars, net_bw_bps=net_bw)
     if points and info is not None and est.read_mb is not None:
@@ -900,7 +888,7 @@ def remote_reduce_tags(src, middle, approval=None):
                         "the read, so this prices the pre-cut selection: an UPPER "
                         "bound.")
             else:
-                estimate = estimate_plan_cost(info=DatasetInfo(src.uri, "remote", []),
+                estimate = estimate_plan_cost(info=SourceInfo(src.uri, "remote", []),
                                               narrowing=None, site="remote",
                                               net_bw_bps=net_bw)
                 estimate.notes.append("schema unavailable (login-node inspect failed) "
@@ -1398,7 +1386,7 @@ def _sized_on_sample(info, prefix, label, catalog, sid):
     from vislang.formats.dataset_info import sampled_geometry
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.planner import _lower
-    grid = tuple(int(v) for v in ((info.dimensions or {}).get("grid") or ()))
+    grid = tuple(int(v) for v in (info.grid or ()))
     if catalog is None or sid is None or len(grid) != 3:
         return None
     sample = _cached_sample(catalog, sid, grid)
@@ -1424,7 +1412,7 @@ def _points_mb(info, narrowing, dtype=None):
     spacing."""
     from vislang.interpreter.estimate import _selected_grid_cells, _MB
     g = getattr(info, "geometry", None)
-    grid = (info.dimensions or {}).get("grid")
+    grid = info.grid
     if not g or g.get("kind") != "structured" or not grid:
         return 0.0
     itemsize = (np.dtype(dtype).itemsize if dtype is not None

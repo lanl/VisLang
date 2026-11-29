@@ -68,7 +68,7 @@ def _read_coarsened(info, read_vars, narrowing):
     the plain path — the result is the same either way."""
     ops = tuple(getattr(narrowing, 'post_ops', ()) or ())
     first = next((i for i, op in enumerate(ops) if isinstance(op, Coarsen)), None)
-    grid = (info.dimensions or {}).get('grid')
+    grid = info.grid
     if first is None or not (isinstance(grid, (tuple, list)) and len(grid) == 3):
         return None
     if not all(isinstance(op, VoxelMask) for op in ops[:first]):
@@ -115,7 +115,7 @@ def _source_geometry(info):
         # cells: no physical position is claimed). Only for a grid this side
         # read from the file — a stand-in for a remote source keeps the
         # geometry the remote returned with the data.
-        grid = (getattr(info, 'dimensions', None) or {}).get('grid')
+        grid = info.grid
         if grid is not None and not getattr(info, 'positions', None) \
                 and getattr(info, 'geometry_known', True):
             return cell_placement(len(grid))
@@ -133,7 +133,7 @@ def shares_read(dataset_info):
     A strided grid reader keeps one hyperslab read per box — smaller than the
     whole file, and never larger than the boxes asked for."""
     if getattr(dataset_info, 'positions', None) or \
-            'particles' in (dataset_info.dimensions or {}):
+            dataset_info.rows is not None:
         return True
     return not adapter_capabilities(dataset_info)['strided_read']
 
@@ -211,7 +211,7 @@ def _read(info, read_vars, request):
     """{var: array} for `read_vars`, read through the format's reader, which
     is asked only for the part `request` names."""
     reader = get_adapter_for_info(info)
-    locations = {var: info.variable_locations.get(var, var) for var in read_vars}
+    locations = {var: info.locations.get(var, var) for var in read_vars}
     return {var: np.asarray(arr)
             for var, arr in reader.read_parts(info.filepath, locations, request).items()}
 

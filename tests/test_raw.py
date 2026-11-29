@@ -44,8 +44,8 @@ def test():
           isinstance(get_adapter(p), RawAdapter))
     info = inspect_file(p)
     check("inspect: the name's variable, shape and item size",
-          info.variables == ["pressure"] and info.dimensions["grid"] == SHAPE
-          and info.itemsizes == {"pressure": 8}, (info.variables, info.dimensions))
+          info.variables == ["pressure"] and info.grid == SHAPE
+          and info.itemsizes == {"pressure": 8}, (info.variables, info.grid))
     raw = np.fromfile(p, dtype="<f8")
     check("x is fastest: the file's second value is [1, 0, 0]", raw[1] == arr[1, 0, 0])
 

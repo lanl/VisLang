@@ -10,7 +10,7 @@ arrays more cheaply together overrides `read_parts`. All orchestration —
 variable resolution, post-read cuts, ordering — is framework code in
 `vislang/interpreter/load.py` + `narrowing.py`; a reader never sees a spec or a
 Narrowing, only the ReadRequest that `Narrowing.read_request()` builds.
-`inspect_file` turns the `Schema` into the `DatasetInfo` the rest of the
+`inspect_file` turns the `Schema` into the `SourceInfo` the rest of the
 pipeline carries.
 
 ## User adapters (`user_adapters.py`) — asked before the ladder
@@ -31,7 +31,7 @@ wider read cut down. `sieve adapter new` writes a template from
 `adapter_templates/` (`basic`: `read()` returns the full array and the base
 `read_part` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
 hyperslab pushdown, is inherited through each `Variable.location`). A reader
-written against the older template returns a `DatasetInfo` from `inspect`;
+written against the older template returns the legacy `DatasetInfo` from `inspect`;
 `inspect.as_schema` still accepts that.
 
 Not yet: user adapters are local only. The remote reducer runs `inspect_file`
@@ -88,5 +88,5 @@ The ladder above is for **reading**. Writing has no Tier 1: `save()` dispatches
 to hand-written writers only (npz, HDF5, GenericIO, VTK), because a generated
 writer has no deterministic oracle the way a generated reader does. A format you
 can only read through a Tier-1 adapter can still be *converted out of* — past
-`DatasetInfo` nothing knows what a file format is — it just cannot be written
+`Schema` nothing knows what a file format is — it just cannot be written
 back. See `vislang://instructions/soundness` for why it works this way.

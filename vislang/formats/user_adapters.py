@@ -99,7 +99,7 @@ def check_module(path, modname=None):
 
 
 def _reserved_names():
-    """Names a user adapter may not take: the built-ins'. A DatasetInfo is routed
+    """Names a user adapter may not take: the built-ins'. A SourceInfo is routed
     back to its reader by name, so a clash would send reads to the wrong one."""
     from vislang.formats.adapters import _BY_NAME
     return set(_BY_NAME)

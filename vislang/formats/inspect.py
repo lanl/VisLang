@@ -1,4 +1,4 @@
-"""Inspect a data file and return its metadata as a DatasetInfo.
+"""Inspect a data file and return its metadata as a SourceInfo.
 
 Two layers, mirroring the planner's site split (planner._plan_remote /
 _plan_local):
@@ -25,7 +25,7 @@ import os
 import re
 import sys
 
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.dataset_info import DatasetInfo, SourceInfo
 from vislang.formats.schema import Schema, Variable
 from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
                       UnsupportedFormatError, NeedsAdapterError)
@@ -40,10 +40,10 @@ def is_remote(uri):
 
 
 def inspect_file(filepath, positions=None):
-    """LOCAL primitive: read one on-disk file's metadata into a DatasetInfo.
+    """LOCAL primitive: read one on-disk file's metadata into a SourceInfo.
     Stays transport-blind — remote resolution is inspect_source's job."""
     reader, schema = _inspect_with(get_adapter(filepath), filepath)
-    info = DatasetInfo.from_schema(filepath, reader.name, schema)
+    info = SourceInfo.from_schema(filepath, reader.name, schema)
     # Resolve which variables are spatial coordinates once, at the format
     # boundary, so render/etc. stay meaning-blind. None when there are no
     # explicit coordinate variables (e.g. a grid).
@@ -74,7 +74,7 @@ def _inspect_with(reader, filepath):
 
 def as_schema(result):
     """A user reader's inspect() result as a Schema. Readers written before
-    Schema existed return a DatasetInfo; it carries the same facts."""
+    Schema existed return the legacy DatasetInfo; it carries the same facts."""
     if isinstance(result, Schema):
         return result
     if not isinstance(result, DatasetInfo):
@@ -92,8 +92,7 @@ def _auto_positions(info):
     A grid's coordinates are its indices (and its geometry); a grid that
     happens to hold `vx, vy, vz` must not be taken for a point set, which
     would turn every region on it into a world-coordinate box."""
-    dims = info.dimensions or {}
-    if "grid" in dims and "particles" not in dims:
+    if info.grid is not None and info.rows is None:
         return None
     return detect_positions(info.variables)
 
@@ -220,40 +219,26 @@ def _dims_from_json(dims):
 
 
 def _build_remote_info(uri, meta, positions):
-    """Assemble a DatasetInfo from a remote --inspect meta. For an HDF5 with a
+    """Assemble a SourceInfo from a remote --inspect meta. For an HDF5 with a
     LOCALLY-cached binding (same schema signature) we enrich it here — zero data
     moved, since we already hold the schema tree; otherwise the generic listing
-    is returned and the tree stashed for the binding offer."""
-    from vislang.formats.dataset_info import DatasetInfo
-    schema = meta.get("schema", {})
-    info = DatasetInfo(uri, schema.get("filetype", "remote"),
-                       list(schema.get("variables", [])),
-                       dimensions=_dims_from_json(schema.get("dimensions", {})),
-                       attributes=dict(schema.get("attributes", {}) or {}),
-                       itemsizes=dict(schema.get("itemsizes", {}) or {}))
-
+    is returned and the tree kept for the binding offer."""
+    info = SourceInfo.from_wire(uri, meta.get("schema", {}))
     tree = meta.get("schema_tree")
     if info.filetype == "HDF5" and tree:
         try:
             from vislang.formats import schema_binding
             binding = schema_binding.load_cached_binding(schema_binding.schema_signature(tree))
             if binding is not None:
-                info = DatasetInfo.from_schema(                        # rich names
+                bound = SourceInfo.from_schema(                        # rich names
                     uri, "HDF5", schema_binding.build_schema(tree, binding))
+                bound.geometry, bound.geometry_known = info.geometry, info.geometry_known
+                info = bound
             else:
-                info._remote_schema_tree = tree                        # for the offer
+                info.schema_tree = tree                                # for the offer
         except Exception:
             pass
-
-    if positions is not None:
-        info.positions = positions
-    elif not getattr(info, "positions", None):
-        info.positions = _auto_positions(info)
-    # Where the grid sits; a remote checkout older than this report says
-    # nothing, which is not the same as "index space".
-    from vislang.formats.dataset_info import geometry_from_descriptor
-    info.geometry = geometry_from_descriptor(schema.get("geometry"))
-    info.geometry_known = "geometry" in schema
+    info.positions = positions if positions is not None else _auto_positions(info)
     return info
 
 
