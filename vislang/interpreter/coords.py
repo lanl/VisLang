@@ -19,7 +19,7 @@ indices; plain cells are already array indices. Everything downstream —
 lowering, the static bounds check, the extent catalog's keys, the plan shipped
 to a remote — then sees array indices on grids. A grid
 region leaves this module in "index" or, when this side cannot place it (a
-structured grid whose points are bulk data it may not read, or a remote schema
+curvilinear grid whose points are bulk data it may not read, or a remote schema
 that predates geometry), as written for the side that reads the file.
 
 Resolution is idempotent: a region already in "index" passes through.
@@ -30,6 +30,7 @@ import math
 
 from vislang.dsl.nodes import RegionNode
 from vislang.formats import geometry as geo
+from vislang.runtime import provenance
 
 _AXES = ("x", "y", "z")
 _AXIS_INDEX = {a: i for i, a in enumerate(_AXES)}
@@ -75,7 +76,7 @@ def resolve_regions(info, middle, steps=None, *, read_points=True, label=None,
                     convert=True):
     """`middle` with every region's coordinates decided against `info` and, on
     a grid, every world region rewritten in cells. `read_points=False` keeps a
-    structured grid's points unread (they are bulk data): its world regions
+    curvilinear grid's points unread (they are bulk data): its world regions
     stay as written for the side that reads the file. `label`, when given, is
     the timestep being lowered — a box placed per timestep only needs that
     timestep's centre resolved. `convert=False` decides the coordinates but
@@ -90,7 +91,7 @@ def resolve_regions(info, middle, steps=None, *, read_points=True, label=None,
             if mode not in (None, "index"):
                 n = _resolve(info, n, mode, steps, read_points, label, convert)
         out.append(n)
-    _record_modes(modes)
+    provenance.note_region_coords(modes)
     return out
 
 
@@ -107,9 +108,7 @@ def _resolve(info, node, mode, steps, read_points, label, convert):
         return dataclasses.replace(node, coords="world")   # resolved where read
     grid = tuple(int(v) for v in info.grid)
     if node.tagged:
-        tags = tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,
-                                            label, f"box {t!r}"))
-                     for t, size, rows, step_sizes in node.tags)
+        tags = _tags_to_cells(geometry, grid, node, label)
         tag_ranges = tuple((t, _bounds_to_cells(geometry, grid, rows, label,
                                                 f"box {t!r}", steps))
                            for t, rows in node.tag_ranges)
@@ -124,14 +123,25 @@ def _resolve(info, node, mode, steps, read_points, label, convert):
                      f"the file's {_kind(geometry)} geometry")
         return dataclasses.replace(node, step_ranges=rows, coords="index")
     if node.per_step:
-        size, rows, step_sizes = _centres_to_cells(geometry, grid, node.size,
-                                                   node.centers, node.step_sizes,
-                                                   label, "region")
         _note(steps, f"region: box centres placed in world coordinates on the "
                      f"file's {_kind(geometry)} geometry")
-        return dataclasses.replace(node, size=size, centers=rows,
-                                   step_sizes=step_sizes, coords="index")
+        return _per_step_to_cells(geometry, grid, node, label)
     return _ranges_to_cells(node, geometry, grid, steps)
+
+
+def _tags_to_cells(geometry, grid, node, label):
+    """A named-box region's centred boxes, each in cells."""
+    return tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,
+                                        label, f"box {t!r}"))
+                 for t, size, rows, step_sizes in node.tags)
+
+
+def _per_step_to_cells(geometry, grid, node, label):
+    """A region centred per timestep, with its centres and sizes in cells."""
+    size, rows, step_sizes = _centres_to_cells(geometry, grid, node.size, node.centers,
+                                               node.step_sizes, label, "region")
+    return dataclasses.replace(node, size=size, centers=rows, step_sizes=step_sizes,
+                               coords="index")
 
 
 def _cells_to_index(info, node, steps, label):
@@ -149,9 +159,7 @@ def _cells_to_index(info, node, steps, label):
     grid = tuple(int(v) for v in info.grid)
     o, s = geometry.origin, geometry.spacing
     if node.tagged:
-        tags = tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,
-                                            label, f"box {t!r}"))
-                     for t, size, rows, step_sizes in node.tags)
+        tags = _tags_to_cells(geometry, grid, node, label)
         tag_ranges = tuple((t, _source_cell_rows(rows, grid, o, s))
                            for t, rows in node.tag_ranges)
         return dataclasses.replace(node, tags=tags, tag_ranges=tag_ranges,
@@ -162,11 +170,7 @@ def _cells_to_index(info, node, steps, label):
         return dataclasses.replace(node, coords="index", step_ranges=
                                    _source_cell_rows(node.step_ranges, grid, o, s))
     if node.per_step:
-        size, rows, step_sizes = _centres_to_cells(geometry, grid, node.size,
-                                                   node.centers, node.step_sizes,
-                                                   label, "region")
-        return dataclasses.replace(node, size=size, centers=rows,
-                                   step_sizes=step_sizes, coords="index")
+        return _per_step_to_cells(geometry, grid, node, label)
     ranges = []
     for axis, lo, hi in node.ranges:
         a = axis_index(axis, len(grid))
@@ -295,7 +299,8 @@ def _ranges_to_cells(node, geometry, grid, steps):
           + " (world) -> cells "
           + ", ".join(f"{a} [{s}:{e}]" for a, s, e in ranges)
           + (f"; clipped to the grid on {', '.join(clipped)}" if clipped else ""))
-    _record(node.ranges, ranges, clipped)
+    provenance.note_region_cells({a: [lo, hi] for a, lo, hi in node.ranges},
+                                 {a: [s, e] for a, s, e in ranges}, clipped)
     return dataclasses.replace(node, ranges=ranges, coords="index")
 
 
@@ -304,14 +309,21 @@ def _world_box(ranges):
     return {axis_index(axis): (lo, hi) for axis, lo, hi in ranges}
 
 
+def _rows_at(rows, label):
+    """The rows for timestep `label` — else the rows for every timestep — of
+    (label, …) rows; all of them when `label` is None or matches nothing."""
+    if label is None:
+        return rows
+    return (tuple(r for r in rows if r[0] == label)
+            or tuple(r for r in rows if r[0] is None) or rows)
+
+
 def _bounds_to_cells(geometry, grid, rows, label, who, steps):
     """A bounds box's per-timestep rows (label, ranges) in cells: each world
     box becomes the samples it selects (geo.box_to_cells, bounds inclusive,
     clipped to the grid as a fixed world box is). Only timestep `label`'s row
     when it is given."""
-    if label is not None:
-        rows = (tuple(r for r in rows if r[0] == label)
-                or tuple(r for r in rows if r[0] is None) or rows)
+    rows = _rows_at(rows, label)
     out = []
     for lab, ranges in rows:
         box = _world_box(ranges)
@@ -338,12 +350,9 @@ def _centres_to_cells(geometry, grid, size, rows, step_sizes, label, who):
     timestep. Structured: each row's box is placed on the points and becomes
     the smallest block holding it, written as that block's centre and size (a
     row size of its own), which box_for_step reproduces exactly."""
-    if label is not None:
-        # Only this timestep's box is cut here; resolving the rest is waste
-        # (a structured grid masks every point per row).
-        mine = tuple(r for r in rows if r[0] == label) or \
-            tuple(r for r in rows if r[0] is None)
-        rows = mine or rows
+    # Only this timestep's box is cut here; resolving the rest is waste (a
+    # curvilinear grid masks every point per row).
+    rows = _rows_at(rows, label)
     sizes = dict(step_sizes)
     if isinstance(geometry, geo.Uniform):
         o, s = geometry.origin, geometry.spacing
@@ -358,7 +367,7 @@ def _centres_to_cells(geometry, grid, size, rows, step_sizes, label, who):
         new_sizes = tuple((lab, to_n(sz)) for lab, sz in sizes.items()
                           if any(r[0] == lab for r in rows))
         return to_n(size), new_rows, new_sizes
-    # structured: one block per row
+    # curvilinear: one block per row
     ndim = len(grid)
     out_rows, out_sizes = [], {}
     for r in rows:
@@ -388,21 +397,3 @@ def _note(steps, line):
 
 def _num(v):
     return "open" if v is None else f"{v:g}"
-
-
-def _record_modes(modes):
-    try:
-        from vislang.runtime import provenance
-        provenance.note_region_coords(modes)
-    except Exception:
-        pass
-
-
-def _record(written, cells, clipped):
-    try:
-        from vislang.runtime import provenance
-        provenance.note_region_cells(
-            {a: [lo, hi] for a, lo, hi in written},
-            {a: [s, e] for a, s, e in cells}, clipped)
-    except Exception:
-        pass
