@@ -35,6 +35,16 @@ _AXES = ("x", "y", "z")
 _AXIS_INDEX = {a: i for i, a in enumerate(_AXES)}
 
 
+def axis_index(axis, ndim=3, what="region"):
+    """The index of axis `axis` (x, y or z) on data with `ndim` axes; raises,
+    naming the form (`what`), for any other name."""
+    i = _AXIS_INDEX.get(axis)
+    if i is None or i >= ndim:
+        raise ValueError(f"{what}: unknown axis {axis!r}; this data has {ndim} "
+                         f"axes ({', '.join(_AXES[:ndim])})")
+    return i
+
+
 def decide(info, node):
     """The coordinates `node`'s numbers are in on `info`'s data: "world",
     "cells", or None when this side cannot tell (a schema that predates
@@ -159,7 +169,7 @@ def _cells_to_index(info, node, steps, label):
                                    step_sizes=step_sizes, coords="index")
     ranges = []
     for axis, lo, hi in node.ranges:
-        a = _grid_axis(axis, grid)
+        a = axis_index(axis, len(grid))
         n, first, step = grid[a], o[a], s[a]
         last = first + (n - 1) * step
         start, stop = _source_cells(lo, hi, first, step)
@@ -227,12 +237,6 @@ def _whole_cells(node):
     return dataclasses.replace(node, **changes) if changes else node
 
 
-def _grid_axis(axis, grid):
-    if axis not in _AXIS_INDEX or _AXIS_INDEX[axis] >= len(grid):
-        raise ValueError(f"region axis {axis!r} not one of this grid's axes")
-    return _AXIS_INDEX[axis]
-
-
 def _source_cells(lo, hi, first, step):
     """Source cells [lo, hi) as this file's indices [start, stop): source cell
     c is index (c - first) / step, and the range keeps the indices whose source
@@ -248,7 +252,7 @@ def _source_cell_rows(rows, grid, origin, spacing):
     for lab, ranges in rows:
         new = []
         for axis, lo, hi in ranges:
-            a = _grid_axis(axis, grid)
+            a = axis_index(axis, len(grid))
             new.append((axis, *_source_cells(lo, hi, origin[a], spacing[a])))
         out.append((lab, tuple(new)))
     return tuple(out)
@@ -297,12 +301,7 @@ def _ranges_to_cells(node, geometry, grid, steps):
 
 def _world_box(ranges):
     """{world axis 0|1|2: (lo, hi)} for a region's (axis name, lo, hi) ranges."""
-    box = {}
-    for axis, lo, hi in ranges:
-        if axis not in _AXIS_INDEX:
-            raise ValueError(f"region axis {axis!r} not one of x, y, z")
-        box[_AXIS_INDEX[axis]] = (lo, hi)
-    return box
+    return {axis_index(axis): (lo, hi) for axis, lo, hi in ranges}
 
 
 def _bounds_to_cells(geometry, grid, rows, label, who, steps):

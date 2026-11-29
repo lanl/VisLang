@@ -70,12 +70,12 @@ def point_info(n=6, filetype="GenericIO"):
 # Geometry algebra — pure, no pyvista needed
 # ---------------------------------------------------------------------------
 def test_geometry():
-    check("uniform_geometry_builds",
+    check("uniform_builds",
           geo.uniform((1, 2, 3), (0.5, 0.5, 0.5))
           == geo.Uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)))
-    check("uniform_geometry_rejects_short",
+    check("uniform_rejects_short",
           geo.uniform((1, 2), (1, 1, 1)) is None)
-    check("uniform_geometry_rejects_nonfinite",
+    check("uniform_rejects_nonfinite",
           geo.uniform((1, 2, float("nan")), (1, 1, 1)) is None)
 
     # yt states a domain box + cell counts; spacing is (hi-lo)/n.
@@ -104,12 +104,12 @@ def test_geometry():
 # Which results each extension can hold
 # ---------------------------------------------------------------------------
 def test_model_and_blockers():
-    check("resolve_vti", save_mod._resolve("out.vti", "HDF5") == ("vtk", "out.vti", True))
-    check("resolve_vtp", save_mod._resolve("out.vtp", "HDF5") == ("vtk", "out.vtp", True))
+    check("resolve_vti", save_mod._requested_format("out.vti", "HDF5") == ("vtk", ".vti", True))
+    check("resolve_vtp", save_mod._requested_format("out.vtp", "HDF5") == ("vtk", ".vtp", True))
     check("resolve_vtkhdf",
-          save_mod._resolve("out.vtkhdf", "GenericIO") == ("vtk", "out.vtkhdf", True))
+          save_mod._requested_format("out.vtkhdf", "GenericIO") == ("vtk", ".vtkhdf", True))
     check("resolve_vtk_source_preserved",
-          save_mod._resolve("out", "VTK") == ("vtk", "out.vti", False))
+          save_mod._requested_format("out", "VTK") == ("vtk", ".vti", False))
 
     check("model_grid_is_uniform", save_mod._layout(grid_info())[0] == "uniform")
     check("model_columns_are_points", save_mod._layout(point_info())[0] == "points")
@@ -145,7 +145,7 @@ def test_model_and_blockers():
     # through to source preservation and produce "out.vtu.hdf5".
     for bad, why in ((".vtu", "connectivity"), (".vtr", "coordinate")):
         try:
-            save_mod._resolve("out" + bad, "HDF5")
+            save_mod._requested_format("out" + bad, "HDF5")
             check(f"reject{bad}", False, "no error raised")
         except ValueError as e:
             check(f"reject{bad}", why in str(e) and ".vti" in str(e), str(e))

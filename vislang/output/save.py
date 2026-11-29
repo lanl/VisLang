@@ -607,24 +607,16 @@ def _reject_unsupported_ext(path):
                          f".vti or .vts for a grid, .vtp for a point set.")
 
 
-def _format_for_source(source_filetype):
-    """The writer format to preserve a source's type, or 'npz' if we have no
-    writer for it (with the caller free to note the fallback)."""
-    return _FILETYPE_FORMAT.get(source_filetype, "npz")
-
-
-def _resolve(path, source_filetype):
-    """(fmt, out_path, explicit): the output format + final path, and whether the
-    format came from an extension the caller wrote (which wins) rather than from
-    preserving the source's format."""
+def _requested_format(path, source_filetype):
+    """(fmt, ext, explicit): the format an extension the caller wrote asks for
+    (which wins), else the one that preserves the source's format — npz when
+    there is no writer for it."""
     _reject_unsupported_ext(path)
     ext = os.path.splitext(path)[1].lower()
     if ext in _EXT_FORMAT:
-        return _EXT_FORMAT[ext], path, True
-    fmt = _format_for_source(source_filetype)
-    want = _FORMAT_EXT[fmt]
-    out = path if path.lower().endswith(want) else path + want
-    return fmt, out, False
+        return _EXT_FORMAT[ext], ext, True
+    fmt = _FILETYPE_FORMAT.get(source_filetype, "npz")
+    return fmt, _FORMAT_EXT[fmt], False
 
 
 def _stamp(cut, out, fmt, step=None, degraded_from=None):
@@ -706,11 +698,9 @@ def save_cut(cut, path):
     """Write one Cut to `path`, preserving its source's format (or
     honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf/.nc
     extension on the path). Returns the path."""
-    fmt, out, explicit = _resolve(path, cut.filetype)
-    ext = os.path.splitext(out)[1].lower() if explicit else _FORMAT_EXT[fmt]
-    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, cut.filetype, [cut], out)
-    if not explicit:
-        out = path + ext
+    fmt, ext, explicit = _requested_format(path, cut.filetype)
+    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, cut.filetype, [cut], path)
+    out = path if explicit else path + ext
     stamp = _stamp(cut, out, fmt, degraded_from=degraded)
     try:
         _WRITERS[fmt](out, cut, stamp)
@@ -734,14 +724,9 @@ def _series_format(path, source_filetype, cuts):
     preserved (npz fallback; for GenericIO the extension is empty, as its
     snapshots carry none). With an extension, the directory takes the stem:
     `roi.vti` -> `roi/`."""
-    _reject_unsupported_ext(path)
-    stem, want = os.path.splitext(path)
-    explicit = want.lower() in _EXT_FORMAT
+    fmt, ext, explicit = _requested_format(path, source_filetype)
     if explicit:
-        fmt, path, ext = _EXT_FORMAT[want.lower()], stem, want.lower()
-    else:
-        fmt = _format_for_source(source_filetype)
-        ext = _FORMAT_EXT[fmt]
+        path = os.path.splitext(path)[0]
     fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, source_filetype,
                                               cuts, f"{path}/")
     return fmt, path, ext, note, degraded

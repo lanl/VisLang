@@ -47,6 +47,7 @@ import vislang.runtime.provenance as provenance  # the derivation record -> the 
 from vislang.dsl.nodes import SourceNode, RegionNode, upstream_of, select_timesteps
 from vislang.interpreter.approval import Approval
 from vislang.formats.inspect import inspect_file, is_remote
+from vislang.interpreter.coords import axis_index
 from vislang.interpreter.load import materialize, materialize_boxes
 from vislang.interpreter.compress import compress as _compress
 from vislang.output.render import render as _render
@@ -55,7 +56,6 @@ from vislang.interpreter.narrowing import (Narrowing, AxisRange, Predicate, BBox
                        RowMask, RowSample, VoxelMask, Coarsen,
                        sample_rows, validate_narrowing)
 
-_AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
 
 
 # --- human-in-the-loop tracing ---------------------------------------------
@@ -279,9 +279,16 @@ def _chain(terminal):
     return nodes
 
 
-def _modality(info):
-    """'particles' for a point set, else 'grid' (SourceInfo.is_point_set)."""
-    return "particles" if info.is_point_set else "grid"
+def _grid_of(info):
+    """The grid's shape, or None for a point set."""
+    return None if info.is_point_set else info.grid
+
+
+def _placed_where_read(region, grid):
+    """True for a world region on a grid that this side could not place (a
+    curvilinear grid's points are bulk data; an old schema did not say): the
+    side that reads the file places it."""
+    return grid is not None and region.coords != "index"
 
 
 def _step_from_factor(factor):
@@ -307,15 +314,10 @@ def _grid_ranges(region_nodes, subsample_nodes, grid):
                          "fallen back to a generic listing)")
     ndim = len(grid)
 
-    def axis_idx(axis):
-        if axis not in _AXIS_INDEX or _AXIS_INDEX[axis] >= ndim:
-            raise ValueError(f"unknown axis {axis!r}; this grid has {ndim} axes (x, y, z)")
-        return _AXIS_INDEX[axis]
-
     ranges = [AxisRange(None, None, 1) for _ in range(ndim)]
     for rn in region_nodes:                       # crop [lo:hi] per named axis
         for axis, lo, hi in rn.ranges:
-            i = axis_idx(axis)
+            i = axis_index(axis, ndim)
             ranges[i] = AxisRange(lo, hi, ranges[i].step)
     for sn in subsample_nodes:                    # compose stride onto each axis
         if sn.uniform is not None:
@@ -323,7 +325,7 @@ def _grid_ranges(region_nodes, subsample_nodes, grid):
             ranges = [AxisRange(r.start, r.stop, step) for r in ranges]
         else:
             for axis, f in sn.per_axis:
-                i = axis_idx(axis)
+                i = axis_index(axis, ndim)
                 ranges[i] = AxisRange(ranges[i].start, ranges[i].stop, _step_from_factor(f))
     return ranges
 
@@ -336,9 +338,7 @@ def _bbox_of(region_node):
     """A particle region: a world-coordinate box on the position variables."""
     lo, hi = [None, None, None], [None, None, None]
     for axis, a, b in region_node.ranges:
-        if axis not in _AXIS_INDEX:
-            raise ValueError(f"region axis {axis!r} not one of x, y, z")
-        i = _AXIS_INDEX[axis]
+        i = axis_index(axis)
         lo[i], hi[i] = a, b
     return BBox(lo=tuple(lo), hi=tuple(hi))
 
@@ -866,13 +866,10 @@ def _boxes_at(info, middle, label, steps, tag=None):
     # Every region in this file's own coordinates first: a grid's world box
     # becomes the cells it selects, so a moving box below is cut in cells.
     middle = resolve_regions(info, middle, steps, label=label)
-    grid = info.grid if _modality(info) == "grid" else None
+    grid = _grid_of(info)
     out, boxes = [], []
     for n in middle:
-        if isinstance(n, RegionNode) and n.per_step and grid is not None \
-                and n.coords != "index":
-            pass                            # placed where the file is read
-        elif isinstance(n, RegionNode) and n.per_step:
+        if isinstance(n, RegionNode) and n.per_step and not _placed_where_read(n, grid):
             lab = label if label is not None else first_label(n)
             n, clipped = box_for_step(n, lab, grid)
             boxes.append((n.ranges, clipped))
@@ -930,16 +927,12 @@ def _check_boxes(info, middles, plan, own_info=None):
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.track import box_for_step, per_step_regions
 
-    def grid_of(i):
-        return i.grid if _modality(i) == "grid" else None
-
     def check(i, n, lab):
         # The box in the file's own coordinates, then cut: a world box this
         # side cannot place is checked where the file is read instead.
         n = resolve_regions(i, [n], read_points=False, label=lab)[0]
-        if grid_of(i) is not None and n.coords != "index":
-            return
-        box_for_step(n, lab, grid_of(i))
+        if not _placed_where_read(n, _grid_of(i)):
+            box_for_step(n, lab, _grid_of(i))
     for lab, tags in plan.items():
         for t in tags:
             for n in per_step_regions(middles[t]):
@@ -984,7 +977,7 @@ def _lower(info, middle, steps, label=None):
     selector consumed before the loop, not a per-file narrowing. `label` is the
     timestep being lowered; it picks the box of a per-timestep region."""
     middle, _ = _boxes_at(info, middle, label, steps)
-    modality = _modality(info)
+    on_grid = not info.is_point_set
     caps = adapter_capabilities(info)
     slab = "pushdown" if caps["strided_read"] else "in-memory slice"
 
@@ -1011,17 +1004,15 @@ def _lower(info, middle, steps, label=None):
             keep = list(node.keep)
             steps.append(f"project fields={keep}")
         elif node.kind == "region":
-            if modality == "grid" and node.coords != "index":
-                # A world box this side could not place (a curvilinear grid's
-                # points are bulk data; an old schema did not say). The side
-                # that reads the file resolves it; here it neither crops nor
-                # fails, so the check covers the whole grid. The price is sized
-                # on cached positions where an overview left some (see
-                # reduce._sized_on_sample), else it is the whole grid too.
+            if on_grid and node.coords != "index":
+                # Placed where the file is read (_placed_where_read): here it
+                # neither crops nor fails, so the check covers the whole grid.
+                # The price is sized on cached positions where an overview left
+                # some (see reduce._sized_on_sample), else the whole grid too.
                 steps.append(f"region {_region_text(node)} — world coordinates, "
                              f"placed where the file is read; checked against the "
                              f"whole grid")
-            elif modality == "grid":
+            elif on_grid:
                 grid_region_nodes.append(node)   # structural index crop
                 steps.append(f"region {dict((a, (lo, hi)) for a, lo, hi in node.ranges)} "
                              f"({slab})")
@@ -1036,7 +1027,7 @@ def _lower(info, middle, steps, label=None):
                     "subsample after coarsen is not supported: every Nth block is "
                     "not a stride of the source. Put subsample before coarsen (it "
                     "then thins the cells the blocks are made of).")
-            if modality == "grid":
+            if on_grid:
                 grid_subsample_nodes.append(node)  # structural stride
                 what = (f"uniform={node.uniform}" if node.uniform is not None
                         else str(dict(node.per_axis)))
@@ -1056,7 +1047,7 @@ def _lower(info, middle, steps, label=None):
                     steps.append(f"subsample uniform={node.uniform} "
                                  f"(post-read: follows a computed cut)")
         elif node.kind == "coarsen":
-            if modality != "grid":
+            if not on_grid:
                 raise ValueError("coarsen applies to grids (blocks of cells); this "
                                  "dataset is point data — use subsample")
             grid = info.grid or ()
@@ -1065,18 +1056,14 @@ def _lower(info, middle, steps, label=None):
                 factors = [int(node.uniform)] * len(grid)
             else:
                 for axis, f in node.per_axis:
-                    i = _AXIS_INDEX.get(axis)
-                    if i is None or i >= len(grid):
-                        raise ValueError(f"coarsen: unknown axis {axis!r}; this grid "
-                                         f"has {len(grid)} axes (x, y, z)")
-                    factors[i] = int(f)
+                    factors[axis_index(axis, len(grid), "coarsen")] = int(f)
             post_ops.append(Coarsen(factors=tuple(factors), how=node.how))
             coarsened = True
             steps.append(f"coarsen {'x'.join(map(str, factors))} blocks, {node.how} "
                          f"(post-read: reads every cell of the region)")
         elif node.kind == "threshold":
             pred = Predicate(node.var, node.op, node.value)
-            if modality == "grid":
+            if on_grid:
                 post_ops.append(VoxelMask(predicates=(pred,)))  # NaN-fill, commutes
                 steps.append(f"threshold {node.var} {node.op} {node.value} "
                              f"(voxel NaN-mask)")
@@ -1091,30 +1078,14 @@ def _lower(info, middle, steps, label=None):
             raise ValueError(f"unknown form {node.kind!r} in pipeline")
 
     # --- fuse the structural layer into one Narrowing ------------------------
-    if modality == "grid":
-        ranges = _grid_ranges(grid_region_nodes, grid_subsample_nodes,
-                              info.grid)
-        echo = {}
-        if ranges:
-            echo["grid_ranges"] = [(r.start, r.stop, r.step) for r in ranges]
-        narrowing = Narrowing(grid_ranges=ranges,
-                              positions=info.positions)
-    else:
-        total = info.rows or 0
-        echo, rows = {}, None
-        if pushdown_subsample is not None:
-            f = pushdown_subsample.uniform
-            echo["particles"] = slice(None, None, f) if isinstance(f, int) else f
-            rows = sample_rows(f, total) if total else None
-        narrowing = Narrowing(rows=rows, row_count=total,
-                              positions=info.positions)
-
-    narrowing.post_ops = tuple(post_ops)
-    narrowing.project = tuple(keep) if keep is not None else None
-    if keep is not None:
-        echo["project"] = keep
-    if post_ops:
-        echo["post_ops"] = [type(op).__name__ for op in post_ops]
+    rows, row_count = None, 0 if on_grid else info.rows or 0
+    if pushdown_subsample is not None and row_count:
+        rows = sample_rows(pushdown_subsample.uniform, row_count)
+    narrowing = Narrowing(
+        grid_ranges=(_grid_ranges(grid_region_nodes, grid_subsample_nodes, info.grid)
+                     if on_grid else None),
+        rows=rows, row_count=row_count, project=keep, post_ops=post_ops,
+        positions=info.positions)
 
     # Static check against the FULL schema (a threshold may read a var outside
     # the projection), before any bulk read.
@@ -1122,13 +1093,14 @@ def _lower(info, middle, steps, label=None):
 
     fuse_bits = []
     if narrowing.grid_ranges:
-        fuse_bits.append(f"grid_ranges={echo['grid_ranges']}")
+        fuse_bits.append(f"grid_ranges={[(r.start, r.stop, r.step) for r in narrowing.grid_ranges]}")
     if narrowing.rows is not None:
-        fuse_bits.append(f"particles={echo.get('particles')}")
+        f = pushdown_subsample.uniform
+        fuse_bits.append(f"particles={slice(None, None, f) if isinstance(f, int) else f}")
     if narrowing.project is not None:
         fuse_bits.append(f"project={list(narrowing.project)}")
     if post_ops:
-        fuse_bits.append(f"post_ops={echo['post_ops']}")
+        fuse_bits.append(f"post_ops={[type(op).__name__ for op in post_ops]}")
     if fuse_bits:
         steps.append("fuse -> " + ", ".join(fuse_bits))
 
@@ -1296,11 +1268,11 @@ def _box_lines(info, middle, labels, limit=12):
     shares its grid shape). Shows the first `limit` timesteps."""
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.track import box_for_step, per_step_regions
-    grid = info.grid if _modality(info) == "grid" else None
+    grid = _grid_of(info)
     lines = []
     for n in per_step_regions(middle):
         n = resolve_regions(info, [n])[0]
-        if grid is not None and n.coords != "index":
+        if _placed_where_read(n, grid):
             lines.append("per-timestep region boxes: world coordinates, placed on "
                          "each file's points where it is read")
             continue
@@ -1320,9 +1292,9 @@ def _tag_box_lines(info, tagged, plan, limit=8):
     `limit` of each tag), or its one box on a file."""
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.track import box_for_step, tag_names, tag_view
-    grid = info.grid if _modality(info) == "grid" else None
+    grid = _grid_of(info)
     tagged = resolve_regions(info, [tagged])[0]
-    if grid is not None and tagged.coords != "index":
+    if _placed_where_read(tagged, grid):
         return ["named boxes: world coordinates, placed on each file's points "
                 "where it is read"]
     lines = ["named boxes (" + _box_space(info, grid) + "):"]

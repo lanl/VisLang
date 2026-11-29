@@ -80,15 +80,15 @@ def run_save(node_path_pairs):
 # ---------------------------------------------------------------------------
 # Resolution table (no I/O)
 # ---------------------------------------------------------------------------
-def test_resolve():
+def test_requested_format():
     check("resolve_genericio_preserved_no_extension",
-          save_mod._resolve("out", "GenericIO") == ("genericio", "out", False))
+          save_mod._requested_format("out", "GenericIO") == ("genericio", "", False))
     check("resolve_explicit_gio_wins",
-          save_mod._resolve("out.gio", "HDF5") == ("genericio", "out.gio", True))
+          save_mod._requested_format("out.gio", "HDF5") == ("genericio", ".gio", True))
     check("resolve_explicit_hdf5_beats_genericio_source",
-          save_mod._resolve("out.hdf5", "GenericIO") == ("hdf5", "out.hdf5", True))
+          save_mod._requested_format("out.hdf5", "GenericIO") == ("hdf5", ".hdf5", True))
     check("resolve_unknown_source_falls_back_to_npz",
-          save_mod._resolve("out", "FITS") == ("npz", "out.npz", False))
+          save_mod._requested_format("out", "FITS") == ("npz", ".npz", False))
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +212,7 @@ def test_timeseries_roundtrip():
 
 if __name__ == "__main__":
     print("save() format preservation")
-    test_resolve()
+    test_requested_format()
     test_blockers()
     test_other_formats()
     test_roundtrip()

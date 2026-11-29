@@ -960,7 +960,7 @@ def _local_ops(forms, schema):
     """The post-read ops for key `forms` (threshold, coarsen) on this schema's
     modality — the lowering `planner._lower` gives the same forms."""
     from vislang.interpreter.narrowing import Coarsen, Predicate, RowMask, VoxelMask
-    from vislang.interpreter.planner import _AXIS_INDEX
+    from vislang.interpreter.coords import axis_index
     grid = ((schema or {}).get("dimensions") or {}).get("grid")
     ops = []
     for f in forms:
@@ -972,7 +972,7 @@ def _local_ops(forms, schema):
             if f[1] is not None:
                 factors = [int(f[1])] * len(grid)
             for axis, fac in f[2]:
-                factors[_AXIS_INDEX[axis]] = int(fac)
+                factors[axis_index(axis, len(grid), "coarsen")] = int(fac)
             ops.append(Coarsen(factors=tuple(factors), how=f[3]))
         else:
             return None

@@ -625,7 +625,7 @@ def test_netcdf():
     from vislang.formats.inspect import inspect_file
     import vislang.output.save as save_mod
 
-    check("resolve_nc", save_mod._resolve("o.nc", "HDF5") == ("netcdf4", "o.nc", True))
+    check("resolve_nc", save_mod._requested_format("o.nc", "HDF5") == ("netcdf4", ".nc", True))
     check("nc_is_not_a_preservation_target",
           "netcdf4" not in save_mod._FILETYPE_FORMAT.values())
 
