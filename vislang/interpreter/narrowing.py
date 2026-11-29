@@ -5,9 +5,8 @@ Two layers, matching the interpreter's two-axis form taxonomy:
 
 - **Pushdown (structural cuts)** — knowable from metadata, folded INTO the read:
   grid crop+stride (`grid_ranges`), particle row subsample (`particle_index`),
-  and projection (`project`, the output variable set). Every read funnels
-  through `Narrowing.indexer` (HDF5/FITS hyperslab) or `apply_selection`
-  (read-full-then-slice fallback).
+  and projection (`project`, the output variable set). A reader sees only the
+  first two, as the `ReadRequest` that `read_request()` builds.
 
 - **Post-read ops (computed cuts)** — need the data, applied AFTER the read in
   the exact order the spec wrote them (`post_ops`): `RowMask` (particle bbox /
@@ -21,9 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-# Sentinel: arr[TAKE_ALL] / dset[TAKE_ALL] is a full read, so callers index
-# unconditionally.
-TAKE_ALL = slice(None)
+from vislang.formats.schema import EVERY_CELL, ReadRequest
 
 _OPS = ("<", "<=", ">", ">=", "==", "!=")
 _OP_FN = {"<": np.less, "<=": np.less_equal, ">": np.greater,
@@ -222,9 +219,8 @@ def sample_rows(factor, total):
 class Narrowing:
     """A resolved, format-blind narrowing, built ONCE per materialize() call.
 
-    `indexer(ndim, leading_len)` returns a numpy index object (or TAKE_ALL) for
-    grid crop+stride and particle subsample — the part expressible as a basic
-    index (the pushdown layer). `post_ops` is the ordered computed layer the
+    `grid_ranges` and `particle_index` are the pushdown layer, handed to the
+    reader as a ReadRequest. `post_ops` is the ordered computed layer the
     planner lowered from the spec: RowMask / RowSample / VoxelMask / Coarsen,
     applied by materialize in written order after the read. `project` names the
     output variables (None = all); the read-set is project ∪ whatever post_ops
@@ -241,28 +237,15 @@ class Narrowing:
         self.total_particles = total_particles or 0
         self.positions = positions
 
-    def indexer(self, ndim, leading_len):
-        # Per-axis grid crop + stride (region / per-axis subsample).
-        if ndim == 3 and self.grid_ranges:
-            return tuple(r.to_slice() for r in self.grid_ranges)
-        # Particle / table rows: same index for every aligned variable.
-        if (ndim in (1, 2) and self.particle_index is not None
-                and self.total_particles and leading_len == self.total_particles):
-            return self.particle_index if ndim == 1 else (self.particle_index, slice(None))
-        return TAKE_ALL
+    def read_request(self):
+        """What the reader is asked for: the grid box and the rows."""
+        box = tuple(r.to_slice() for r in self.grid_ranges) if self.grid_ranges else EVERY_CELL
+        return ReadRequest(box=box, rows=self.particle_index, row_count=self.total_particles)
 
 
 # ---------------------------------------------------------------------------
-# Read-full-then-slice fallback + row mask
+# Post-read masks
 # ---------------------------------------------------------------------------
-def apply_selection(arr, selection):
-    """Apply a Narrowing's basic index to a materialized array (used by adapters
-    whose library can't push the selection into the read)."""
-    arr = np.asarray(arr)
-    idx = selection.indexer(arr.ndim, arr.shape[0] if arr.ndim else 0)
-    return arr if idx is TAKE_ALL else arr[idx]
-
-
 def row_mask_from(bbox, predicates, data, positions):
     """1-D boolean mask over particle/table rows from a bbox + ANDed predicates,
     evaluated against the CURRENT `data` arrays. Returns None if nothing applies."""

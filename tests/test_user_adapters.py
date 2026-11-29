@@ -174,7 +174,7 @@ def test_test_catches_bad_reads():
     print("test catches bad reads")
     ignores = CUBE_ADAPTER.replace('name = "Cube"', 'name = "Sloppy"').replace(
         "    def read(self, path, variable):",
-        "    def read_array(self, path, variable, selection):")
+        "    def read_part(self, path, variable, request):")
     ua.remove("cube")
     ua.add(write("sloppy.py", ignores))
     report = do_adapter_test(os.path.join(WORK, "data.cube"))

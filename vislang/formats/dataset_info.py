@@ -523,10 +523,31 @@ class DatasetInfo:
         # it. Every inspect of a real file leaves this True.
         self.geometry_known = True
 
+        # How the reader finds each variable in the file, where that is not
+        # simply its name (an HDF5 dataset path, a FITS HDU and column).
+        self.variable_locations = {}
+
         # Data (populated by load)
         self.data = {}  # {variable_name: numpy_array}
         self.loaded = False
         self.selection_info = {}
+
+    @classmethod
+    def from_schema(cls, filepath, filetype, schema):
+        """The DatasetInfo for a reader's Schema of `filepath`."""
+        dimensions = {}
+        if schema.grid is not None:
+            dimensions['grid'] = tuple(schema.grid)
+        if schema.rows is not None:
+            dimensions['particles'] = schema.rows
+        info = cls(filepath, filetype, schema.names, dimensions=dimensions,
+                   attributes=dict(schema.attributes),
+                   itemsizes={v.name: v.itemsize for v in schema.variables
+                              if v.itemsize is not None})
+        info.variable_locations = {v.name: v.location for v in schema.variables
+                                   if v.location is not None}
+        info.geometry = schema.geometry
+        return info
     
     def _region_coords_text(self):
         """What a region()'s numbers mean on this data — the line an author

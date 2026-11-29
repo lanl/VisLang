@@ -38,12 +38,8 @@ import types
 
 import numpy as np
 
-from vislang.formats.adapters import (
-    FormatAdapter,
-    DatasetInfo,
-    register_generated_adapter,
-    apply_selection,
-)
+from vislang.formats.adapters import FormatAdapter, register_generated_adapter
+from vislang.formats.schema import Schema, Variable
 
 HEADER_BYTES = 1024
 TAIL_BYTES = 256
@@ -62,10 +58,9 @@ class GeneratedModuleAdapter(FormatAdapter):
     """Wraps a session-model-generated module (FILETYPE / EXTENSIONS / inspect /
     read_array) so it plugs into the same registry as hand-written adapters.
 
-    load() here is UNIVERSAL: the generated code only knows how to pull one
-    named array out of the file; variable resolution, particle subsampling,
-    grid striding, and selection_info bookkeeping are framework code shared by
-    every generated adapter.
+    The generated code only knows how to pull one whole named array out of the
+    file; cutting it to what a spec asks for is framework code shared by every
+    reader.
     """
 
     def __init__(self, name, module, extensions):
@@ -80,24 +75,17 @@ class GeneratedModuleAdapter(FormatAdapter):
     def inspect(self, filepath):
         result = self._module.inspect(filepath)
         _validate_inspect(result)
-        # filetype must be self.name (the registry key), not the module's raw
-        # FILETYPE string — load() routes back via get_adapter_for_info().
-        info = DatasetInfo(
-            filepath, self.name, list(result["variables"]),
-            dimensions=dict(result.get("dimensions", {}) or {}),
-            attributes=dict(result.get("attributes", {}) or {}),
-        )
-        # Optional map var name -> how the library addresses it (defaults to
-        # the name itself). Survives my_load's deepcopy like binding does.
-        info.variable_locations = dict(result.get("variable_locations", {}) or {})
-        return info
+        dims = result.get("dimensions") or {}
+        locations = result.get("variable_locations") or {}
+        return Schema(tuple(Variable(v, location=locations.get(v)) for v in result["variables"]),
+                      grid=tuple(dims["grid"]) if dims.get("grid") is not None else None,
+                      rows=dims.get("particles"),
+                      attributes=dict(result.get("attributes") or {}))
 
-    def read_array(self, filepath, location, selection):
-        # The generated module's read_array(filepath, location) returns the FULL
-        # array by contract (no slicing — the framework owns selection). Apply
-        # the selection here via the shared fallback.
-        arr = self._module.read_array(filepath, location)
-        return apply_selection(arr, selection)
+    def read(self, filepath, location):
+        # The generated module's read_array returns the WHOLE array by contract;
+        # the base read_part cuts it to the request.
+        return self._module.read_array(filepath, location)
 
 
 # ---------------------------------------------------------------------------

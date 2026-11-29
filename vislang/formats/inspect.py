@@ -26,6 +26,7 @@ import re
 import sys
 
 from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.schema import Schema, Variable
 from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
                       UnsupportedFormatError, NeedsAdapterError)
 
@@ -41,7 +42,8 @@ def is_remote(uri):
 def inspect_file(filepath, positions=None):
     """LOCAL primitive: read one on-disk file's metadata into a DatasetInfo.
     Stays transport-blind — remote resolution is inspect_source's job."""
-    info = _inspect_with(get_adapter(filepath), filepath)
+    reader, schema = _inspect_with(get_adapter(filepath), filepath)
+    info = DatasetInfo.from_schema(filepath, reader.name, schema)
     # Resolve which variables are spatial coordinates once, at the format
     # boundary, so render/etc. stay meaning-blind. None when there are no
     # explicit coordinate variables (e.g. a grid).
@@ -49,29 +51,40 @@ def inspect_file(filepath, positions=None):
     return info
 
 
-def _inspect_with(adapter, filepath):
-    """adapter.inspect(filepath). A user's reader that claimed the file and then
-    failed on it hands the file to the next reader in line, with a warning that
-    names it; if no other reader takes the file, its own error stands."""
+def _inspect_with(reader, filepath):
+    """(reader, its Schema of filepath). A user's reader that claimed the file
+    and then failed on it hands the file to the next reader in line, with a
+    warning that names it; if no other reader takes the file, its own error
+    stands."""
     from vislang.formats import user_adapters
-    if not user_adapters.is_user_adapter(adapter):
-        return adapter.inspect(filepath)
+    if not user_adapters.is_user_adapter(reader):
+        return reader, reader.inspect(filepath)
     try:
-        info = adapter.inspect(filepath)
-        if not isinstance(info, DatasetInfo):
-            raise TypeError(f"inspect() returned {type(info).__name__}, "
-                            f"not a DatasetInfo")
-        info.filetype = adapter.name      # reads route back to this reader by name
-        return info
+        return reader, as_schema(reader.inspect(filepath))
     except Exception as e:
         try:
             fallback = get_adapter(filepath, skip_user=True)
         except (NeedsAdapterError, UnsupportedFormatError):
             raise e from None
-        print(f"[Sieve] adapter {adapter.name!r} claimed {filepath} but failed: "
+        print(f"[Sieve] adapter {reader.name!r} claimed {filepath} but failed: "
               f"{type(e).__name__}: {e}. Reading it with {fallback.name!r} instead.",
               file=sys.stderr)
-        return fallback.inspect(filepath)
+        return fallback, fallback.inspect(filepath)
+
+
+def as_schema(result):
+    """A user reader's inspect() result as a Schema. Readers written before
+    Schema existed return a DatasetInfo; it carries the same facts."""
+    if isinstance(result, Schema):
+        return result
+    if not isinstance(result, DatasetInfo):
+        raise TypeError(f"inspect() returned {type(result).__name__}, not a Schema")
+    dims = result.dimensions or {}
+    locations = result.variable_locations or {}
+    variables = tuple(Variable(v, (result.itemsizes or {}).get(v), locations.get(v))
+                      for v in result.variables)
+    return Schema(variables, grid=dims.get("grid"), rows=dims.get("particles"),
+                  geometry=result.geometry, attributes=dict(result.attributes or {}))
 
 
 def _auto_positions(info):
@@ -225,7 +238,8 @@ def _build_remote_info(uri, meta, positions):
             from vislang.formats import schema_binding
             binding = schema_binding.load_cached_binding(schema_binding.schema_signature(tree))
             if binding is not None:
-                info = schema_binding.build_info(uri, tree, binding)   # rich names
+                info = DatasetInfo.from_schema(                        # rich names
+                    uri, "HDF5", schema_binding.build_schema(tree, binding))
             else:
                 info._remote_schema_tree = tree                        # for the offer
         except Exception:

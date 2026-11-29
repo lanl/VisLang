@@ -30,7 +30,8 @@ from vislang.formats.adapters import (get_adapter_for_info, _resolve_variables,
                                      build_selection_info, adapter_capabilities)
 from vislang.formats.dataset_info import (cell_placement, narrowed_geometry,
                                           coarsened_geometry)
-from vislang.interpreter.narrowing import (Narrowing, AxisRange, row_mask_from,
+from vislang.formats.schema import ReadRequest
+from vislang.interpreter.narrowing import (AxisRange, row_mask_from,
                        voxel_mask_from, post_op_read_vars, sampling_rng, block_reduce,
                        RowMask, RowSample, VoxelMask, Coarsen)
 
@@ -41,7 +42,7 @@ def materialize(dataset_info, narrowing):
     variables, extra = _read_set(loaded, narrowing)
     streamed = _read_coarsened(loaded, variables + extra, narrowing)
     if streamed is None:
-        loaded.data.update(_read(loaded, variables + extra, narrowing))
+        loaded.data.update(_read(loaded, variables + extra, narrowing.read_request()))
         done = 0
     else:
         data, done = streamed
@@ -75,7 +76,7 @@ def _read_coarsened(info, read_vars, narrowing):
     if not all(isinstance(op, VoxelMask) for op in ops[:first]):
         return None
     adapter = get_adapter_for_info(info)
-    if not adapter_capabilities(info)['strided_read'] or getattr(adapter, 'read_all', None):
+    if not adapter_capabilities(info)['strided_read']:
         return None
     ranges = list(narrowing.grid_ranges or [AxisRange(None, None, 1)] * 3)
     bounds = [(r.start or 0, n if r.stop is None else min(r.stop, n), r.step or 1)
@@ -92,12 +93,10 @@ def _read_coarsened(info, read_vars, narrowing):
     a, b, s = bounds[axis]
     parts = {v: [] for v in read_vars}
     prefix = ops[:first + 1]
+    box = [r.to_slice() for r in ranges]
     for j in range(0, counts[axis], per):
-        cut = list(ranges)
-        cut[axis] = AxisRange(a + j * s, min(b, a + (j + per) * s), s)
-        sub = copy.copy(narrowing)
-        sub.grid_ranges = cut
-        data = _read(info, read_vars, sub)
+        box[axis] = slice(a + j * s, min(b, a + (j + per) * s), s)
+        data = _read(info, read_vars, ReadRequest(box=tuple(box)))
         _apply_post_ops(data, prefix, getattr(info, 'positions', None) or ())
         for v in read_vars:
             parts[v].append(data[v])
@@ -158,11 +157,8 @@ def materialize_boxes(dataset_info, narrowings):
     for variables, extra in sets:
         read_vars += [v for v in variables + extra if v not in read_vars]
     first = narrowings[0]
-    base = _read(dataset_info, read_vars, Narrowing(
-        particle_index=first.particle_index, project=tuple(read_vars),
-        total_particles=first.total_particles, positions=first.positions,
-        dimensions={k: v for k, v in (first.dimensions or {}).items()
-                    if k != 'grid_ranges'}))
+    base = _read(dataset_info, read_vars, ReadRequest(
+        rows=first.particle_index, row_count=first.total_particles))
     geometry = _source_geometry(dataset_info)        # read once, cut per box
     out = []
     for narrowing, (variables, extra) in zip(narrowings, sets):
@@ -172,7 +168,7 @@ def materialize_boxes(dataset_info, narrowings):
             arr = base[var]
             if arr.ndim == 3:
                 # Always a copy: a threshold NaN-masks a grid in place.
-                arr = np.array(arr[narrowing.indexer(3, arr.shape[0])])
+                arr = np.array(arr[narrowing.read_request().box])
             loaded.data[var] = arr
         out.append(_settle(loaded, narrowing, variables, extra))
     return out
@@ -214,19 +210,13 @@ def _read_set(loaded, narrowing):
     return variables, extra
 
 
-def _read(info, read_vars, narrowing):
-    """{var: array} for `read_vars`, read through the format's adapter with the
-    narrowing's structural cuts pushed into the read."""
-    adapter = get_adapter_for_info(info)
-    locations = getattr(info, 'variable_locations', None) or {}
-    read_all = getattr(adapter, 'read_all', None)
-    if read_all is not None:
-        wanted = {var: locations.get(var, var) for var in read_vars}
-        return {var: np.asarray(arr)
-                for var, arr in read_all(info.filepath, wanted, narrowing).items()}
-    return {var: np.asarray(adapter.read_array(info.filepath, locations.get(var, var),
-                                               narrowing))
-            for var in read_vars}
+def _read(info, read_vars, request):
+    """{var: array} for `read_vars`, read through the format's reader, which
+    is asked only for the part `request` names."""
+    reader = get_adapter_for_info(info)
+    locations = {var: info.variable_locations.get(var, var) for var in read_vars}
+    return {var: np.asarray(arr)
+            for var, arr in reader.read_parts(info.filepath, locations, request).items()}
 
 
 def _settle(loaded, narrowing, variables, extra, done=0):

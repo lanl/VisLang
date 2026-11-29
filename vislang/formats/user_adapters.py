@@ -1,7 +1,7 @@
 """Readers the user wrote by hand — a plugin is one `.py` file in one folder.
 
 A user adapter is the same thing as a built-in reader: a `FormatAdapter`
-subclass with `can_handle`, `inspect`, and `read` (or `read_array`). It lives in
+subclass with `can_handle`, `inspect`, and `read` (or `read_part`). It lives in
 `paths.user_adapters_dir()`, is asked before Sieve's own readers, and takes a
 file only when its own `can_handle` says so. There is no verification gate: the
 person who wrote the reader vouches for it, as they would for an edit to
@@ -23,7 +23,6 @@ import shutil
 import sys
 
 from vislang.formats.adapters import FormatAdapter
-from vislang.formats.dataset_info import DatasetInfo
 from vislang.runtime.paths import user_adapters_dir
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -89,7 +88,7 @@ def check_module(path, modname=None):
         raise ValueError("defines no FormatAdapter subclass")
     for cls in classes:
         missing = [m for m in ("can_handle", "inspect") if not _overrides(cls, m)]
-        if not (_overrides(cls, "read") or _overrides(cls, "read_array")):
+        if not (_overrides(cls, "read") or _overrides(cls, "read_part")):
             missing.append("read")
         if missing:
             raise ValueError(f"{cls.__name__} does not fill in {', '.join(missing)}()")
@@ -246,19 +245,16 @@ def which(path):
     return rows
 
 
-def _corner(info, n):
-    """A Narrowing for the first `n` cells per axis (or rows), or None when the
-    data is neither a 3-D grid nor a point set."""
-    from vislang.interpreter.narrowing import AxisRange, Narrowing
-    dims = info.dimensions or {}
-    grid = dims.get("grid")
-    if grid is not None and len(grid) == 3:
-        stops = tuple(min(n, int(s)) for s in grid)
-        return Narrowing(grid_ranges=[AxisRange(0, s) for s in stops]), stops
-    if dims.get("particles"):
-        total = int(dims["particles"])
-        k = min(n, total)
-        return Narrowing(particle_index=slice(0, k), total_particles=total), (k,)
+def _corner(schema, n):
+    """(ReadRequest for the first `n` cells per axis or rows, the shape it
+    keeps), or (None, None) when the data is neither a 3-D grid nor rows."""
+    from vislang.formats.schema import ReadRequest
+    if schema.grid is not None and len(schema.grid) == 3:
+        stops = tuple(min(n, int(s)) for s in schema.grid)
+        return ReadRequest(box=tuple(slice(0, s) for s in stops)), stops
+    if schema.rows:
+        k = min(n, int(schema.rows))
+        return ReadRequest(rows=slice(0, k), row_count=int(schema.rows)), (k,)
     return None, None
 
 
@@ -277,31 +273,31 @@ def test(path):
     Returns (name, origin, [(ok, message)])."""
     import numpy as np
     from vislang.formats.adapters import get_adapter
+    from vislang.formats.inspect import as_schema
     adapter = get_adapter(path)
     name, origin, steps = adapter.name, _origin(adapter), []
 
     try:
-        info = adapter.inspect(path)
+        schema = as_schema(adapter.inspect(path))
     except Exception as e:
         return name, origin, [(False, f"inspect failed: {type(e).__name__}: {e}")]
-    if not isinstance(info, DatasetInfo):
-        return name, origin, [(False, f"inspect returned {type(info).__name__}, "
-                                      f"not a DatasetInfo")]
-    if not info.variables:
+    if not schema.variables:
         return name, origin, [(False, "inspect listed no variables")]
-    steps.append((True, f"inspect: {len(info.variables)} variable(s) "
-                        f"{list(info.variables)[:6]}, dimensions {info.dimensions}"))
+    shape = (f"grid {schema.grid}" if schema.grid is not None else
+             f"{schema.rows} rows" if schema.rows is not None else "no grid or rows")
+    steps.append((True, f"inspect: {len(schema.variables)} variable(s) "
+                        f"{schema.names[:6]}, {shape}"))
 
-    var = info.variables[0]
-    loc = (getattr(info, "variable_locations", None) or {}).get(var, var)
-    small, stops = _corner(info, 4)
+    var = schema.variables[0]
+    small, stops = _corner(schema, 4)
     if small is None:
         steps.append((True, "read check skipped: not a 3-D grid or a point set"))
         return name, origin, steps
-    wide, _ = _corner(info, 8)
+    wide, _ = _corner(schema, 8)
+    var, loc = var.name, var.where
     try:
-        a = np.asarray(adapter.read_array(path, loc, small))
-        b = np.asarray(adapter.read_array(path, loc, wide))
+        a = np.asarray(adapter.read_part(path, loc, small))
+        b = np.asarray(adapter.read_part(path, loc, wide))
     except Exception as e:
         steps.append((False, f"reading {var!r} failed: {type(e).__name__}: {e}"))
         return name, origin, steps

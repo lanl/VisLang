@@ -10,7 +10,7 @@ each dataset the spec asks for.
 import h5py
 
 from vislang.formats.adapters import HDF5Adapter
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.schema import Schema, Variable
 
 
 class MyFormatAdapter(HDF5Adapter):
@@ -31,8 +31,7 @@ class MyFormatAdapter(HDF5Adapter):
         fields = {"density": "MyFormat/density"}
         with h5py.File(path, "r") as f:
             shape = f[next(iter(fields.values()))].shape
-        info = DatasetInfo(path, self.name, list(fields),
-                           dimensions={"grid": shape} if len(shape) == 3
-                           else {"particles": shape[0]})
-        info.variable_locations = fields
-        return info
+        variables = tuple(Variable(name, location=where) for name, where in fields.items())
+        if len(shape) == 3:
+            return Schema(variables, grid=shape)
+        return Schema(variables, rows=shape[0])

@@ -155,11 +155,14 @@ the rule that layer owns — read those first when working inside a folder.
   `_plan_remote` / `_plan_local`, inspect → `validate_narrowing` static check →
   classify/lower forms → fuse into one `Narrowing` → `materialize` → compress →
   sink), `narrowing.py` (selection primitives), `load.py` (universal
-  load/materialize), `subset.py`, `compress.py`, `estimate.py`, `explain.py`.
-- **Formats** — `vislang/formats/`: `inspect.py` `inspect_file` →
-  `adapters.get_adapter` (the trust ladder) → `DatasetInfo` in
-  `dataset_info.py` (the format boundary; everything downstream is
-  format-blind — it also owns `geometry` and its narrowing algebra).
+  load/materialize), `compress.py`, `estimate.py`, `explain.py`.
+- **Formats** — `vislang/formats/`: `schema.py` is the whole reader
+  interface — a reader's `inspect` returns a `Schema` (its `Variable`s, grid
+  shape or row count, geometry, attributes) and its `read_part` is handed a
+  `ReadRequest` (a grid box and/or rows), nothing else. `inspect.py`
+  `inspect_file` → `adapters.get_adapter` (the trust ladder) → the reader's
+  `Schema` → `DatasetInfo.from_schema` in `dataset_info.py` (what the rest of
+  the pipeline carries; it also owns `geometry` and its narrowing algebra).
   `adapters.py` holds the Tier-0 readers (yt, VTK, HDF5, netCDF-3, FITS,
   GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model
   handshake (`gather_adapter_evidence`, `conform_and_freeze`);

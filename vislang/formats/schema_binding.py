@@ -27,6 +27,7 @@ import json
 import hashlib
 
 from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.schema import Schema, Variable
 
 def _bindings_dir():
     """Where frozen HDF5 bindings live — resolved lazily so a runtime env
@@ -202,62 +203,51 @@ def verify_binding(binding, schema):
 
 
 # ---------------------------------------------------------------------------
-# Build a DatasetInfo from a verified binding
+# Build a Schema from a verified binding
 # ---------------------------------------------------------------------------
-def build_info(filepath, schema, binding):
+def build_schema(schema, binding):
+    """The Schema a verified `binding` gives the HDF5 file whose tree is
+    `schema`. Reads nothing: the tree holds every shape and dtype."""
+    import numpy as np
     datasets = schema["datasets"]
 
-    dimensions = {}
+    # A binding names its row dimension `particles`; any other dimension it
+    # declares is reported as an attribute, since nothing narrows by it.
+    rows = None
+    attributes = {}
     for dname, dspec in binding.get("dimensions", {}).items():
-        src = dspec["source"]
-        axis = dspec.get("axis", 0)
-        dimensions[dname] = datasets[src]["shape"][axis]
+        length = datasets[dspec["source"]]["shape"][dspec.get("axis", 0)]
+        if dname == "particles":
+            rows = length
+        elif dname != "grid":
+            attributes[f"dimension {dname}"] = length
 
-    # Grid variables are multi-D (nx, ny, nz). region/subsample need the full
-    # shape TUPLE — the convention every other adapter uses — not a single-axis
-    # length, so expose it here (overriding any single-axis 'grid' set above).
+    # Grid variables are multi-D (nx, ny, nz); the grid is their shared shape.
     grid_shapes = {tuple(datasets[v["source"]]["shape"])
                    for v in binding["variables"]
                    if v.get("component") is None
                    and len(datasets[v["source"]]["shape"]) >= 3}
-    if len(grid_shapes) == 1:
-        dimensions["grid"] = grid_shapes.pop()
+    grid = grid_shapes.pop() if len(grid_shapes) == 1 else None
 
-    variables = [v["name"] for v in binding["variables"]]
-
-    attributes = {}
     attr_values = schema.get("group_attr_values", {})
     for g in binding.get("attributes_from", []):
-        for k, val in attr_values.get(g, {}).items():
-            attributes[k] = val
+        attributes.update(attr_values.get(g, {}))
 
-    # Per-variable element size (bytes) from the schema's recorded dtype strings —
-    # metadata only; used by the cost estimator. Unresolvable dtypes are skipped
-    # (the estimator falls back to a 4-byte assumption).
-    import numpy as np
-    itemsizes = {}
-    for v in binding["variables"]:
-        dt = datasets.get(v["source"], {}).get("dtype")
-        if dt:
-            try:
-                itemsizes[v["name"]] = np.dtype(dt).itemsize
-            except TypeError:
-                pass
+    def itemsize(source):
+        dtype = datasets.get(source, {}).get("dtype")
+        try:
+            return np.dtype(dtype).itemsize if dtype else None
+        except TypeError:
+            return None          # unresolvable: the estimator assumes 4 bytes
 
-    info = DatasetInfo(filepath, "HDF5", variables,
-                       dimensions=dimensions, attributes=attributes,
-                       itemsizes=itemsizes)
-    # Per-variable read token consumed by HDF5Adapter.read_array. This is the
-    # single location mechanism the universal load() uses (generic HDF5 has no
-    # entry and defaults to the variable name = dataset path).
-    info.variable_locations = {
-        v["name"]: {"source": v["source"],
-                    "component": v.get("component"),
-                    "dim": v.get("dim")}
-        for v in binding["variables"]
-    }
-    info.binding = binding  # kept for provenance; load() reads variable_locations
-    return info
+    # The location is what HDF5Adapter.read_part opens: the dataset path, and
+    # for a column of a 2-D dataset, which column.
+    variables = tuple(
+        Variable(v["name"], itemsize(v["source"]),
+                 location={"source": v["source"], "component": v.get("component"),
+                           "dim": v.get("dim")})
+        for v in binding["variables"])
+    return Schema(variables, grid=grid, rows=rows, attributes=attributes)
 
 
 # ---------------------------------------------------------------------------
@@ -337,8 +327,8 @@ def verify_and_freeze_binding(filepath, binding, schema=None):
     `schema` may be supplied pre-extracted (the shipped schema tree of a REMOTE
     file); when None it is read locally via extract_schema(filepath). Bindings are
     keyed by a structure-only signature, so one frozen from a remote file's schema
-    serves any local/remote file of the same schema. build_info never reads the
-    file, so a remote `filepath` is fine here."""
+    serves any local/remote file of the same schema. build_schema never reads
+    the file, so a remote `filepath` is fine here."""
     if isinstance(binding, str):
         try:
             binding = json.loads(_strip_fences(binding))
@@ -348,14 +338,14 @@ def verify_and_freeze_binding(filepath, binding, schema=None):
         schema = extract_schema(filepath)
     verify_binding(binding, schema)                     # oracle: raises on violation
     save_cached_binding(schema_signature(schema), schema, binding)
-    return build_info(filepath, schema, binding)
+    return DatasetInfo.from_schema(filepath, "HDF5", build_schema(schema, binding))
 
 
 # ---------------------------------------------------------------------------
 # Entry point used by HDF5Adapter.inspect
 # ---------------------------------------------------------------------------
 def bind_hdf5(filepath):
-    """Return a richly-bound DatasetInfo from a FROZEN binding, or None to let
+    """Return the Schema a FROZEN binding gives this file, or None to let
     the caller fall back to the generic flat listing.
 
     There is no automatic proposer anymore: a new binding is created only through
@@ -370,4 +360,4 @@ def bind_hdf5(filepath):
     # Re-verify even a cached binding against THIS file's schema (guards against
     # signature collisions or schema drift). Cheap and deterministic.
     verify_binding(binding, schema)
-    return build_info(filepath, schema, binding)
+    return build_schema(schema, binding)

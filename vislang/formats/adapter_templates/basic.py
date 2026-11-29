@@ -5,7 +5,7 @@ Fill in the three methods marked FILL IN, then:
     sieve adapter test <your file>     # check it on a real file
 """
 from vislang.formats.adapters import FormatAdapter
-from vislang.formats.dataset_info import DatasetInfo
+from vislang.formats.schema import Schema, Variable
 
 
 class MyFormatAdapter(FormatAdapter):
@@ -20,12 +20,10 @@ class MyFormatAdapter(FormatAdapter):
         return False
 
     def inspect(self, path):
-        # FILL IN: describe the file without reading its data:
-        # the variable names, and the shape as {"grid": (nx, ny, nz)} for a
-        # volume or {"particles": n} for a point set.
-        variables = ["density"]
-        dimensions = {"grid": (64, 64, 64)}
-        return DatasetInfo(path, self.name, variables, dimensions=dimensions)
+        # FILL IN: describe the file without reading its data: its variables,
+        # and its shape, as grid=(nx, ny, nz) for a volume or rows=n for a
+        # point set.
+        return Schema(variables=(Variable("density"),), grid=(64, 64, 64))
 
     def read(self, path, variable):
         # FILL IN: return one variable as a full numpy array.

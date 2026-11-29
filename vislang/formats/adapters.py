@@ -1,23 +1,25 @@
 """Format adapters: one contract every supported file format implements.
 
 Each adapter knows how to (a) recognize its format, (b) inspect a file into a
-DatasetInfo, and (c) read selected data back out. The registry dispatches by
-asking each adapter `can_handle`. Adding a format = adding one adapter here;
-nothing downstream (the registry, load, future query/pushdown) changes.
+Schema, and (c) read the part of an array a ReadRequest asks for (schema.py
+holds both types). The registry dispatches by asking each adapter
+`can_handle`. Adding a format = adding one adapter here; nothing downstream
+changes.
 
 Only formats with a trusted, installed reader live here (full trust). Unknown
 formats raise UnsupportedFormatError — we do not guess at raw byte layouts.
 """
 
+import dataclasses
 import os
 import re
-import copy
+
 import numpy as np
 
-from vislang.formats.dataset_info import (DatasetInfo, geometry_from_edges,
+from vislang.formats.dataset_info import (DatasetInfo, geometry_from_edges,  # noqa: F401
                                           geometry_from_arrays, structured_geometry,
                                           structured_pending, uniform_geometry)
-from vislang.interpreter.narrowing import apply_selection
+from vislang.formats.schema import Schema, Variable
 
 
 class UnsupportedFormatError(Exception):
@@ -45,58 +47,56 @@ class NeedsAdapterError(Exception):
 # The contract
 # ---------------------------------------------------------------------------
 class FormatAdapter:
-    """Base class. Every format implements three things.
+    """A reader for one file format. It answers three questions:
 
-    can_handle / inspect run at discovery time. `read_array` is the one
-    format-specific read primitive: given a per-variable `location` token (from
-    inspect's variable_locations, default = the variable name) and a Selection,
-    return ONE numpy array — pushing the selection into the read where the
-    library supports partial reads, else reading full and finishing with
-    apply_selection(). All orchestration (variable resolution, selection,
-    selection_info) lives in the universal load() in load.py — adapters do
-    NOT implement load.
+        can_handle(path)                    is this file mine? (cheap: magic bytes)
+        inspect(path) -> Schema             what does it hold? (header only)
+        read_part(path, location, request)  the requested part of one array
 
-    `name` is the value stored in DatasetInfo.filetype and used to route
-    read_array back to this adapter via get_adapter_for_info.
+    The simple way to write one is to override `read(path, location)`, which
+    returns a whole array; the default `read_part` then cuts it to the request.
+    A reader whose library can read part of an array overrides `read_part`
+    instead and says so with `supports_strided_read`. A reader that reads
+    several arrays more cheaply at once overrides `read_parts`.
 
-    Column-store formats (GenericIO) may also implement an optional
-    `read_all(filepath, locations, selection) -> {var: array}` batch hook so
-    load() reads the file once instead of once per variable.
+    `location` is the variable's `Variable.location` (its name when that is
+    None). `name` routes a dataset back to its reader, so it must be unique.
 
-    Capability flags (consulted by the planner to report/decide pushdown —
-    explicit here instead of implicit in each read branch):
-      supports_strided_read   — a grid crop+stride is pushed into the read
-                                (hyperslab/memmap); False = read full, then slice.
-      supports_column_pushdown — reads only the requested variables from disk.
+    Flags that tell the planner what a read costs:
+      supports_strided_read     a box or stride is read without reading the rest
+      supports_column_pushdown  only the requested arrays are read from disk
+      slab_axis                 the slowest-varying axis: a streamed read cuts
+                                slabs along it
+      fast_axis                 the contiguous axis, read in whole runs (a
+                                stride along it saves nothing); None = unknown
     """
 
-    name = None  # short format identifier, e.g. "HDF5"
+    name = None
     supports_strided_read = False
     supports_column_pushdown = False
-    slab_axis = 0       # slowest-varying array axis: a streamed read cuts slabs along it
-    fast_axis = None    # contiguous array axis, when the reader reads it in whole runs
-                        # (a stride along it saves no reading); None = not declared
+    slab_axis = 0
+    fast_axis = None
 
     @classmethod
     def can_handle(cls, filepath):
-        """Cheap structural check: is this file ours? (magic bytes / ext.)"""
         raise NotImplementedError
 
     def inspect(self, filepath):
-        """Read metadata only; return an unloaded DatasetInfo."""
         raise NotImplementedError
 
     def read(self, filepath, location):
-        """Return the FULL numpy array for `location`. The simple way to write a
-        reader: override this and the default read_array narrows it."""
+        """The WHOLE array at `location`."""
         raise NotImplementedError(
-            f"{type(self).__name__} defines neither read() nor read_array()")
+            f"{type(self).__name__} defines neither read() nor read_part()")
 
-    def read_array(self, filepath, location, selection):
-        """Return one selected numpy array for `location`. Default: read() the
-        whole array, then cut it to the selection. Override to push the
-        selection into the read (a partial read) instead."""
-        return apply_selection(self.read(filepath, location), selection)
+    def read_part(self, filepath, location, request):
+        """The part of the array at `location` that `request` asks for."""
+        return request.cut(self.read(filepath, location))
+
+    def read_parts(self, filepath, locations, request):
+        """{name: part} for {name: location}, one array at a time."""
+        return {name: self.read_part(filepath, location, request)
+                for name, location in locations.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +165,7 @@ def build_selection_info(dataset_info, variables, selection):
 # ---------------------------------------------------------------------------
 class HDF5Adapter(FormatAdapter):
     name = "HDF5"
-    supports_strided_read = True      # 3-D hyperslab pushdown in read_array
+    supports_strided_read = True      # 3-D hyperslab pushdown in read_part
     supports_column_pushdown = True   # reads only the requested datasets
 
     _EXTENSIONS = ('.h5', '.hdf5', '.hdf')
@@ -213,9 +213,7 @@ class HDF5Adapter(FormatAdapter):
 
         variables = []
         attributes = {}
-        dimensions = {}
         dataset_shapes = {}
-        itemsizes = {}
 
         with h5py.File(filepath, 'r') as f:
             # netCDF-4 is HDF5 underneath, and netcdf-c materializes every
@@ -230,9 +228,8 @@ class HDF5Adapter(FormatAdapter):
                 if isinstance(obj, h5py.Dataset):
                     if is_netcdf4 and obj.attrs.get('CLASS') == b'DIMENSION_SCALE':
                         return
-                    variables.append(name)
+                    variables.append(Variable(name, obj.dtype.itemsize))
                     dataset_shapes[name] = obj.shape
-                    itemsizes[name] = obj.dtype.itemsize   # header metadata, no read
 
             f.visititems(collect_datasets)
             for key in f.attrs:
@@ -253,21 +250,20 @@ class HDF5Adapter(FormatAdapter):
         #  - N-D (>=3) datasets sharing one shape -> a grid of that shape.
         # This keeps the generic listing usable for region/subsample even with
         # no LLM binding (e.g. the remote reducer on a cache miss).
+        grid = rows = None
         if dataset_shapes:
             all_1d = all(len(s) == 1 for s in dataset_shapes.values())
             nd_shapes = {s for s in dataset_shapes.values() if len(s) >= 3}
             if all_1d:
                 lengths = set(s[0] for s in dataset_shapes.values())
                 if len(lengths) == 1:
-                    dimensions['particles'] = lengths.pop()
+                    rows = lengths.pop()
             elif len(nd_shapes) == 1:
-                dimensions['grid'] = nd_shapes.pop()
+                grid = nd_shapes.pop()
 
-        return DatasetInfo(filepath, self.name, variables,
-                           dimensions=dimensions, attributes=attributes,
-                           itemsizes=itemsizes)
+        return Schema(tuple(variables), grid=grid, rows=rows, attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read_part(self, filepath, location, request):
         # `location` is either a dataset-path string (generic inspect, where the
         # variable name IS the path) or a binding token dict from
         # schema_binding: {"source", "component", "dim"}.
@@ -282,15 +278,12 @@ class HDF5Adapter(FormatAdapter):
         with h5py.File(filepath, 'r') as f:
             dset = f[source]
             if comp is not None:
-                # 2-D (N, k) -> take one column via hyperslab (only that column
-                # is read), then row-subsample via the shared fallback.
-                return apply_selection(dset[:, comp], selection)
+                # 2-D (N, k) -> one column via hyperslab (only that column is
+                # read), then its rows.
+                return request.cut(dset[:, comp])
             if dset.ndim == 3:
-                # Grid hyperslab pushdown: dset[(s,s,s)] reads only strided cells;
-                # dset[slice(None)] reads the full cube.
-                return dset[selection.indexer(3, dset.shape[0])]
-            # 1-D / 2-D whole-array variable: read full, then fallback subsample.
-            return apply_selection(dset[:], selection)
+                return dset[request.box]           # hyperslab: only the box is read
+            return request.cut(dset[:])
 
 
 # ---------------------------------------------------------------------------
@@ -338,16 +331,15 @@ class NetCDFAdapter(FormatAdapter):
     def inspect(self, filepath):
         from netCDF4 import Dataset
 
-        variables, itemsizes, attributes, dimensions = [], {}, {}, {}
+        variables, attributes, grid = [], {}, None
         with Dataset(filepath, 'r') as ds:
             coords = {d for d in ds.dimensions if self._coordinate(ds, d) is not None}
             shapes = {}
             for name, v in ds.variables.items():
                 if name in coords:
                     continue
-                variables.append(name)
+                variables.append(Variable(name, v.dtype.itemsize))
                 shapes[name] = tuple(int(n) for n in v.shape)
-                itemsizes[name] = v.dtype.itemsize        # header metadata
                 attributes[f"{name}_shape"] = shapes[name]
                 attributes[f"{name}_dims"] = ", ".join(v.dimensions)
             for key in ds.ncattrs():
@@ -358,11 +350,10 @@ class NetCDFAdapter(FormatAdapter):
             attributes["netcdf_format"] = ds.file_format
 
             grid_dims = None
-            nd = {(shapes[v], ds.variables[v].dimensions)
-                  for v in variables if len(shapes[v]) >= 3}
+            nd = {(shapes[v.name], ds.variables[v.name].dimensions)
+                  for v in variables if len(shapes[v.name]) >= 3}
             if len(nd) == 1:
-                shape, grid_dims = nd.pop()
-                dimensions['grid'] = shape
+                grid, grid_dims = nd.pop()
 
             axes = {}
             for d in sorted(coords):
@@ -381,24 +372,24 @@ class NetCDFAdapter(FormatAdapter):
                        f", every {step[0]:g}" if even else ", uneven spacing"))
                 axes[d] = (a, even)
 
-        info = DatasetInfo(filepath, self.name, variables, dimensions=dimensions,
-                           attributes=attributes, itemsizes=itemsizes)
+        geometry = None
         if grid_dims is not None and len(grid_dims) == 3 and all(d in axes for d in grid_dims):
             got = [axes[d] for d in grid_dims]
             if all(even and a.size > 1 and a[1] > a[0] for a, even in got):
-                info.geometry = uniform_geometry([a[0] for a, _ in got],
-                                                 [a[1] - a[0] for a, _ in got])
-        return info
+                geometry = uniform_geometry([a[0] for a, _ in got],
+                                            [a[1] - a[0] for a, _ in got])
+        return Schema(tuple(variables), grid=grid, geometry=geometry,
+                      attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read_part(self, filepath, location, request):
         from netCDF4 import Dataset
 
         with Dataset(filepath, 'r') as ds:
             v = ds.variables[location]
             v.set_auto_maskandscale(False)
             if v.ndim == 3:
-                return np.asarray(v[selection.indexer(3, v.shape[0])])
-            return apply_selection(np.asarray(v[:]), selection)
+                return np.asarray(v[request.box])
+            return request.cut(v[:])
 
 
 # ---------------------------------------------------------------------------
@@ -462,13 +453,12 @@ class RawAdapter(FormatAdapter):
         attributes = {"dtype": dtype.name, "byte_order": "little-endian",
                       "layout": "x fastest (array[z][y][x] in C)",
                       f"{var}_shape": shape}
-        return DatasetInfo(filepath, self.name, [var], dimensions={'grid': shape},
-                           attributes=attributes, itemsizes={var: dtype.itemsize})
+        return Schema((Variable(var, dtype.itemsize),), grid=shape, attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read_part(self, filepath, location, request):
         _, shape, dtype = self._declared(filepath)
         mm = np.memmap(filepath, dtype=dtype, mode='r', shape=shape, order='F')
-        return np.array(mm[selection.indexer(3, shape[0])])
+        return np.array(mm[request.box])
 
 
 # ---------------------------------------------------------------------------
@@ -528,15 +518,11 @@ class GenericIOAdapter(FormatAdapter):
         names = _hdr(pygio.read_variable_names, filepath)
         if not names:
             names = _hdr(pygio.read_variable_names, f"{filepath}#0", default=[])
-        variables = list(names or [])
-
         # Total particle count must come from the base path — a #0 partition
         # reports only its own rows. read_num_elems is reliable where
         # read_total_num_elems returns -1.
-        dimensions = {}
         n = _hdr(pygio.read_num_elems, filepath)
-        if isinstance(n, int) and n >= 0:
-            dimensions['particles'] = n
+        rows = n if isinstance(n, int) and n >= 0 else None
 
         # Box size, needed to write this format back out (my_save). Same #0
         # fallback as the names above. NB phys_ORIGIN is deliberately not
@@ -557,28 +543,21 @@ class GenericIOAdapter(FormatAdapter):
         dtypes = _hdr(pygio.read_variable_dtypes, filepath)
         if not dtypes:
             dtypes = _hdr(pygio.read_variable_dtypes, f"{filepath}#0", default={})
-        itemsizes = {}
+        dtypes = {k: np.dtype(v) for k, v in (dtypes or {}).items()}
         if dtypes:
-            attributes['dtypes'] = {k: np.dtype(v).name for k, v in dtypes.items()}
-            itemsizes = {k: np.dtype(v).itemsize for k, v in dtypes.items()}
+            attributes['dtypes'] = {k: dt.name for k, dt in dtypes.items()}
+        variables = tuple(Variable(name, dtypes[name].itemsize if name in dtypes else None)
+                          for name in names or [])
+        return Schema(variables, rows=rows, attributes=attributes)
 
-        return DatasetInfo(filepath, self.name, variables,
-                           dimensions=dimensions, attributes=attributes,
-                           itemsizes=itemsizes)
+    def read(self, filepath, location):
+        return self._read(filepath, variables=[location])[location]
 
-    def read_array(self, filepath, location, selection):
-        # Single-variable path (rarely used; load() prefers read_all). pygio has
-        # no row-level partial read, so subsample in memory after the column read.
-        raw = self._read(filepath, variables=[location])
-        return apply_selection(raw[location], selection)
-
-    def read_all(self, filepath, locations, selection):
-        # Batch hook: one file read for all requested columns (column pushdown
-        # where pygio supports it), so load() doesn't re-read the file per var.
-        wanted = list(dict.fromkeys(locations.values()))
-        raw = self._read(filepath, variables=wanted)
-        return {var: apply_selection(raw[loc], selection)
-                for var, loc in locations.items()}
+    def read_parts(self, filepath, locations, request):
+        # One file read for every requested column (pygio has no row-level
+        # partial read, so the rows are cut in memory).
+        raw = self._read(filepath, variables=list(dict.fromkeys(locations.values())))
+        return {var: request.cut(raw[loc]) for var, loc in locations.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -627,15 +606,14 @@ class AstropyAdapter(FormatAdapter):
         from astropy.io import fits
 
         variables = []
-        dimensions = {}
         attributes = {}
-        itemsizes = {}
+        grid = rows = None
 
         with fits.open(filepath, memmap=True) as hdul:
             fmap = _fits_field_map(hdul)
             for var, (idx, col) in fmap.items():
                 hdu = hdul[idx]
-                variables.append(var)
+                itemsize = None
                 if col is None:  # image
                     shape = tuple(hdu.shape)
                     attributes[f"{var}_shape"] = shape
@@ -643,31 +621,27 @@ class AstropyAdapter(FormatAdapter):
                     # |BITPIX|/8 is the element size in bytes.
                     bitpix = hdu.header.get('BITPIX')
                     if bitpix:
-                        itemsizes[var] = abs(int(bitpix)) // 8
+                        itemsize = abs(int(bitpix)) // 8
                     if len(shape) == 3:
-                        dimensions['grid'] = shape
+                        grid = shape
                 else:  # table column
                     attributes[f"{var}_length"] = hdu.header.get('NAXIS2', 0)
+                # The location is (HDU index, column or None for an image).
+                variables.append(Variable(var, itemsize, location=(idx, col)))
 
             # If all table columns share a length, treat rows like particles
             table_lengths = {hdul[idx].header.get('NAXIS2', 0)
                              for (idx, col) in fmap.values() if col is not None}
             if len(table_lengths) == 1:
-                dimensions['particles'] = table_lengths.pop()
+                rows = table_lengths.pop()
 
             for k in ('TELESCOP', 'INSTRUME', 'OBJECT', 'DATE-OBS'):
                 if k in hdul[0].header:
                     attributes[k] = hdul[0].header[k]
 
-        info = DatasetInfo(filepath, self.name, variables,
-                           dimensions=dimensions, attributes=attributes,
-                           itemsizes=itemsizes)
-        # Token per variable: (hdu_index, column_or_None) — how read_array
-        # addresses it. Survives my_load's deepcopy.
-        info.variable_locations = {var: fmap[var] for var in variables}
-        return info
+        return Schema(tuple(variables), grid=grid, rows=rows, attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read_part(self, filepath, location, request):
         from astropy.io import fits
 
         idx_hdu, col = location
@@ -679,10 +653,9 @@ class AstropyAdapter(FormatAdapter):
                     return np.asarray([])
                 if data.ndim == 3:
                     # memmap strided slice -> only the strided planes are paged in
-                    return np.asarray(data[selection.indexer(3, data.shape[0])])
+                    return np.asarray(data[request.box])
                 return np.asarray(data)
-            # table column: materialize then fallback subsample
-            return apply_selection(hdu.data[col], selection)
+            return request.cut(hdu.data[col])
 
 
 # ---------------------------------------------------------------------------
@@ -747,20 +720,16 @@ class YTAdapter(FormatAdapter):
         ds = yt.load(filepath)
 
         # field_list entries are (ftype, fname) tuples
-        variables, seen = [], set()
-        for _ftype, fname in ds.field_list:
-            if fname not in seen:
-                variables.append(str(fname))
-                seen.add(fname)
+        names = list(dict.fromkeys(str(fname) for _ftype, fname in ds.field_list))
 
-        dimensions = {}
+        grid = rows = None
         attributes = {"yt_dataset_class": type(ds).__name__}
 
         try:
             dims = [int(d) for d in ds.domain_dimensions]
             attributes['domain_dimensions'] = dims
             if any(d > 1 for d in dims):
-                dimensions['grid'] = tuple(dims)
+                grid = tuple(dims)
         except Exception:
             pass
         try:
@@ -771,7 +740,7 @@ class YTAdapter(FormatAdapter):
         try:
             counts = dict(ds.particle_type_counts)
             if counts:
-                dimensions['particles'] = int(sum(counts.values()))
+                rows = int(sum(counts.values()))
                 attributes['particle_type_counts'] = {k: int(v) for k, v in counts.items()}
         except Exception:
             pass
@@ -780,21 +749,20 @@ class YTAdapter(FormatAdapter):
         except Exception:
             pass
 
-        info = DatasetInfo(filepath, self.name, variables,
-                           dimensions=dimensions, attributes=attributes)
         # yt states the domain box and its cell counts, which is exactly a
         # uniform geometry. Absent either, geometry stays None (index space).
-        if 'grid' in dimensions:
-            info.geometry = geometry_from_edges(attributes.get('domain_left_edge'),
-                                                attributes.get('domain_right_edge'),
-                                                attributes.get('domain_dimensions'))
-        # Token per variable: the field name + whether this dataset is grid-
-        # structured (so read_array knows to build a covering grid vs all_data).
-        is_grid = 'grid' in dimensions
-        info.variable_locations = {v: {"field": v, "grid": is_grid} for v in variables}
-        return info
+        geometry = None
+        if grid is not None:
+            geometry = geometry_from_edges(attributes.get('domain_left_edge'),
+                                           attributes.get('domain_right_edge'),
+                                           attributes.get('domain_dimensions'))
+        # The location says whether to read a covering grid or all_data.
+        variables = tuple(Variable(v, location={"field": v, "grid": grid is not None})
+                          for v in names)
+        return Schema(variables, grid=grid, rows=rows, geometry=geometry,
+                      attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read(self, filepath, location):
         if isinstance(location, dict):
             field_name = location.get("field")
             want_grid = location.get("grid", False)
@@ -812,7 +780,7 @@ class YTAdapter(FormatAdapter):
                 arr = None
         if arr is None:
             arr = np.asarray(ds.all_data()[field])  # particle / fallback field
-        return apply_selection(arr, selection)
+        return arr
 
 
 # ---------------------------------------------------------------------------
@@ -982,15 +950,16 @@ class VTKAdapter(FormatAdapter):
         if header and header["type"] in ('StructuredGrid', 'RectilinearGrid') \
                 and header["pieces"] == 1 and header["extent"] is not None \
                 and all(dt for _, dt, _, _ in header["arrays"]):
-            info = self._inspect_header(filepath, header)
+            schema = self._inspect_header(filepath, header)
         else:
-            info = self._inspect_mesh(filepath, self._read(filepath))
+            schema = self._inspect_mesh(filepath, self._read(filepath))
         if self._appended(header):
-            info.attributes['vtk_appended'] = True
-        return info
+            schema = dataclasses.replace(
+                schema, attributes={**schema.attributes, 'vtk_appended': True})
+        return schema
 
     def _inspect_header(self, filepath, header):
-        """The DatasetInfo _inspect_mesh would build, from the header alone."""
+        """The Schema _inspect_mesh would build, from the header alone."""
         from vtkmodules.vtkCommonDataModel import vtkRectilinearGrid, vtkStructuredGrid
         e = header["extent"]
         shape = tuple(e[2 * a + 1] - e[2 * a] + 1 for a in range(3))
@@ -1001,19 +970,16 @@ class VTKAdapter(FormatAdapter):
                       "n_points": int(np.prod(shape)),
                       "n_cells": int(grid.GetNumberOfCells()),
                       "vtk_dimensions": list(shape)}
-        variables, itemsizes = [], {}
+        variables = []
         for name, dt, _, _ in header["arrays"]:
-            variables.append(str(name))
-            itemsizes[str(name)] = int(np.dtype(dt).itemsize)
+            variables.append(Variable(str(name), int(np.dtype(dt).itemsize)))
             attributes[f"{name}_shape"] = list(shape)
         if not variables:
             raise UnsupportedFormatError(
                 f"{os.path.basename(filepath)} has no point data arrays to read")
         points = header["points"] if header["type"] == 'StructuredGrid' else None
-        info = DatasetInfo(filepath, self.name, variables, dimensions={'grid': shape},
-                           attributes=attributes, itemsizes=itemsizes)
-        info.geometry = structured_pending(np.dtype(points).itemsize if points else None)
-        return info
+        return Schema(tuple(variables), grid=shape, attributes=attributes,
+                      geometry=structured_pending(np.dtype(points).itemsize if points else None))
 
     def _inspect_mesh(self, filepath, mesh):
         kind = type(mesh).__name__
@@ -1027,14 +993,13 @@ class VTKAdapter(FormatAdapter):
         attributes = {"vtk_dataset_type": kind,
                       "n_points": int(mesh.n_points),
                       "n_cells": int(mesh.n_cells)}
-        variables, itemsizes, dimensions = [], {}, {}
-        geometry = None
+        variables = []
+        grid = rows = geometry = None
 
         structured = hasattr(mesh, 'dimensions') and kind != 'PolyData'
         if structured:
-            shape = tuple(int(d) for d in mesh.dimensions)
-            dimensions['grid'] = shape
-            attributes['vtk_dimensions'] = list(shape)
+            grid = tuple(int(d) for d in mesh.dimensions)
+            attributes['vtk_dimensions'] = list(grid)
             if kind == 'ImageData':
                 # A cut Sieve placed among its source's cells says so in its
                 # field data; read it back in those cells, not as metres.
@@ -1052,32 +1017,28 @@ class VTKAdapter(FormatAdapter):
                     int(np.asarray(mesh.points).dtype.itemsize)
                     if kind == 'StructuredGrid' else None)
         else:
-            dimensions['particles'] = int(mesh.n_points)
+            rows = int(mesh.n_points)
 
         for name in mesh.point_data.keys():
             arr = mesh.point_data[name]
-            variables.append(str(name))
-            itemsizes[str(name)] = int(np.asarray(arr).dtype.itemsize)
-            attributes[f"{name}_shape"] = (list(dimensions['grid']) if structured
-                                           else [int(mesh.n_points)])
+            variables.append(Variable(str(name), int(np.asarray(arr).dtype.itemsize)))
+            attributes[f"{name}_shape"] = list(grid) if structured else [rows]
 
         # A point set's coordinates live in mesh.points, not in point_data, so
         # expose them as real variables — detect_positions then finds them the
         # same way it does for any other point format.
         if not structured:
+            have = {v.name for v in variables}
             for axis in ('x', 'y', 'z'):
-                if axis not in variables:
-                    variables.append(axis)
-                    itemsizes[axis] = int(np.asarray(mesh.points).dtype.itemsize)
+                if axis not in have:
+                    variables.append(Variable(axis, int(np.asarray(mesh.points).dtype.itemsize)))
 
         if not variables:
             raise UnsupportedFormatError(
                 f"{os.path.basename(filepath)} has no point data arrays to read")
 
-        info = DatasetInfo(filepath, self.name, variables, dimensions=dimensions,
-                           attributes=attributes, itemsizes=itemsizes)
-        info.geometry = geometry
-        return info
+        return Schema(tuple(variables), grid=grid, rows=rows, geometry=geometry,
+                      attributes=attributes)
 
     @staticmethod
     def _column(mesh, name, filepath):
@@ -1100,15 +1061,14 @@ class VTKAdapter(FormatAdapter):
         """The names a read must ask the reader for: point coordinates are not arrays."""
         return [n for n in dict.fromkeys(str(v) for v in names) if n not in ('x', 'y', 'z')]
 
-    def read_array(self, filepath, location, selection):
+    def read(self, filepath, location):
         name = str(location)
-        mesh = self._read(filepath, self._point_arrays([name]))
-        return apply_selection(self._column(mesh, name, filepath), selection)
+        return self._column(self._read(filepath, self._point_arrays([name])), name, filepath)
 
-    def read_all(self, filepath, locations, selection):
+    def read_parts(self, filepath, locations, request):
         """Every requested column from ONE read of the file (only those arrays)."""
         mesh = self._read(filepath, self._point_arrays(locations.values()))
-        return {var: apply_selection(self._column(mesh, str(loc), filepath), selection)
+        return {var: request.cut(self._column(mesh, str(loc), filepath))
                 for var, loc in locations.items()}
 
     def read_geometry(self, filepath):
@@ -1212,16 +1172,16 @@ class NpzAdapter(FormatAdapter):
                         else str(value)
 
         shapes = {shape for shape, _ in data.values()}
-        dimensions = {}
+        grid = rows = None
         if len(shapes) == 1:
             shape = next(iter(shapes))
             if len(shape) >= 2:
-                dimensions['grid'] = shape
+                grid = shape
             else:
-                dimensions['particles'] = shape[0]
+                rows = shape[0]
 
         geometry = None
-        if 'grid' in dimensions:
+        if grid is not None:
             if 'sieve_points' in headers:
                 geometry = structured_pending()      # bulk: read with the data
             elif 'sieve_origin' in headers and 'sieve_spacing' in headers:
@@ -1230,16 +1190,13 @@ class NpzAdapter(FormatAdapter):
                         {k: z[k] for k in ('sieve_origin', 'sieve_spacing',
                                            'sieve_in_cells') if k in z.files})
 
-        info = DatasetInfo(filepath, self.name, list(data), dimensions=dimensions,
-                           attributes=attributes,
-                           itemsizes={k: int(dt.itemsize) for k, (_, dt) in data.items()})
-        info.geometry = geometry
-        return info
+        variables = tuple(Variable(k, int(dt.itemsize)) for k, (_, dt) in data.items())
+        return Schema(variables, grid=grid, rows=rows, geometry=geometry,
+                      attributes=attributes)
 
-    def read_array(self, filepath, location, selection):
+    def read(self, filepath, location):
         with np.load(filepath, allow_pickle=False) as z:
-            arr = z[str(location)]
-        return apply_selection(arr, selection)
+            return z[str(location)]
 
     def read_geometry(self, filepath):
         """The listed-point positions save() stored beside a grid, uncut."""

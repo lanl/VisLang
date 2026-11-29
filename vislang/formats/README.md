@@ -1,12 +1,14 @@
 # `formats/` — the format boundary
 
-Files in, `DatasetInfo` out. This is the last layer that knows what a file
-format is; everything downstream is format-blind.
+Files in, `Schema` out. This is the last layer that knows what a file
+format is; everything downstream is format-blind. A reader gets a
+`ReadRequest` and nothing else from the layers above.
 
 | File | What it holds |
 |---|---|
 | `inspect.py` | `inspect_file` / `inspect_source` — schema only, no bulk read |
 | `series.py` | `describe_series` — a timeseries' `#N` labels in a few words (runs, steps, gaps); standard library only, shared with the ParaView panel |
+| `schema.py` | the reader interface: `Schema` and `Variable` (what `inspect` returns), `ReadRequest` (what a read is asked for) |
 | `adapters.py` | the Tier-0 trusted readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) and `NeedsAdapterError` |
 | `dataset_info.py` | `DatasetInfo`, the format-neutral schema every layer above reads, plus `geometry` and its narrowing algebra |
 | `user_adapters.py` | readers the user wrote by hand: load the adapters folder, add/remove/new, and the `which`/`test` checks behind `sieve adapter` |

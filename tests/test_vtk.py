@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vislang.formats.dataset_info import (DatasetInfo, uniform_geometry,
                                           geometry_from_edges, narrowed_geometry)
 from vislang.interpreter.narrowing import AxisRange
+from vislang.formats.schema import EVERYTHING
 from vislang.output import save as save_mod
 
 TMP = tempfile.mkdtemp(prefix="vislang_vtk_test_")
@@ -226,8 +227,8 @@ def test_roi_alignment():
         """Stands in for an adapter so this test stays about geometry, not I/O."""
         name = "HDF5"
 
-        def read_array(self, filepath, location, selection):
-            return full[selection.indexer(3, full.shape[0])]
+        def read_parts(self, filepath, locations, request):
+            return {var: full[request.box] for var in locations}
 
     import vislang.interpreter.load as load_mod
     real = load_mod.get_adapter_for_info
@@ -447,7 +448,7 @@ def test_selective_read():
         w.Write()
     ap = paths["appended"]
 
-    full = A.VTKAdapter()._inspect_mesh(ap, pv.read(ap))
+    full = DatasetInfo.from_schema(ap, "VTK", A.VTKAdapter()._inspect_mesh(ap, pv.read(ap)))
     A._VTK_LAST.clear()
     real_read = pv.read
     pv.read = lambda *a, **k: (_ for _ in ()).throw(AssertionError("bulk read in inspect"))
@@ -470,7 +471,7 @@ def test_selective_read():
 
     A._VTK_LAST.clear()
     ad = A.VTKAdapter()
-    got = ad.read_all(ap, {"a": "a", "c": "c"}, Narrowing())
+    got = ad.read_parts(ap, {"a": "a", "c": "c"}, EVERYTHING)
     kept = A._VTK_LAST["mesh"]
     check("sel_reads_only_requested", set(kept.point_data.keys()) == {"a", "c"},
           list(kept.point_data.keys()))
@@ -483,7 +484,7 @@ def test_selective_read():
     want = np.asarray(g.points).reshape(nz, ny, nx, 3).transpose(2, 1, 0, 3)
     check("sel_positions_equal", np.array_equal(geo["points"], want))
     got["a"][:] = np.nan
-    again = ad.read_array(ap, "a", Narrowing())
+    again = ad.read_part(ap, "a", EVERYTHING)
     check("sel_edit_does_not_reach_kept_read", not np.isnan(again).any())
 
     n = nx * ny * nz

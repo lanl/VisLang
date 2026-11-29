@@ -1,13 +1,17 @@
 # Adapters & the Trust Ladder
 
-Format dispatch lives in `adapters.py`. Each adapter implements one contract:
-`can_handle` (cheap recognition), `inspect` (metadata → `DatasetInfo`), and
-`read_array` (one selected numpy array). All orchestration — variable
-resolution, narrowing, selection bookkeeping — is universal framework code in
-`vislang/interpreter/load.py` + `narrowing.py`; adapters only know how to recognize a file and
-fetch one array, applying the narrowing via `indexer`/`apply_selection`.
-`DatasetInfo` is the format boundary: once `inspect` fills it, everything
-downstream is format-blind.
+Format dispatch lives in `adapters.py`. Each adapter implements one contract,
+whose types are all in `schema.py`: `can_handle` (cheap recognition),
+`inspect` (header → `Schema`), and `read_part(path, location, request)` (the
+part of one array a `ReadRequest` names: a grid `box`, or `rows`). A reader
+that cannot read part of an array overrides `read(path, location)` instead and
+the base class cuts the whole array with `request.cut`; one that reads several
+arrays more cheaply together overrides `read_parts`. All orchestration —
+variable resolution, post-read cuts, ordering — is framework code in
+`vislang/interpreter/load.py` + `narrowing.py`; a reader never sees a spec or a
+Narrowing, only the ReadRequest that `Narrowing.read_request()` builds.
+`inspect_file` turns the `Schema` into the `DatasetInfo` the rest of the
+pipeline carries.
 
 ## User adapters (`user_adapters.py`) — asked before the ladder
 
@@ -25,8 +29,10 @@ an edit to this file. The gate stays on the model's route. `sieve adapter test`
 is the check on request — inspect, then a narrowed corner read compared with a
 wider read cut down. `sieve adapter new` writes a template from
 `adapter_templates/` (`basic`: `read()` returns the full array and the base
-`read_array` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
-hyperslab pushdown, is inherited through `variable_locations`).
+`read_part` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
+hyperslab pushdown, is inherited through each `Variable.location`). A reader
+written against the older template returns a `DatasetInfo` from `inspect`;
+`inspect.as_schema` still accepts that.
 
 Not yet: user adapters are local only. The remote reducer runs `inspect_file`
 in the remote checkout, which has its own (usually empty) folder.
