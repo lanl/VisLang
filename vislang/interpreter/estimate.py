@@ -266,11 +266,10 @@ def _coarsened_cells(narrowing, grid):
     """Cells a narrowing's result holds after its coarsens (None = no coarsen):
     per axis ceil(count / f), each coarsen in turn. A coarsen reads every cell
     of the region; only the result is smaller."""
-    try:
-        from vislang.interpreter.narrowing import Coarsen
-    except Exception:
+    from vislang.interpreter.narrowing import Coarsen
+    if narrowing is None:
         return None
-    ops = [op for op in (getattr(narrowing, 'post_ops', ()) or ()) if isinstance(op, Coarsen)]
+    ops = [op for op in narrowing.post_ops if isinstance(op, Coarsen)]
     if not ops:
         return None
     ranges = narrowing.grid_ranges or [None] * len(grid)
@@ -436,8 +435,8 @@ def estimate_plan_cost(*, info, narrowing, site, n_timesteps=1, sink_kind=None,
         server_vars = list(wire_vars) if wire_vars is not None else list(read_set)
         try:
             from vislang.interpreter.narrowing import post_op_read_vars
-            for v in sorted(post_op_read_vars(getattr(narrowing, 'post_ops', ()) or (),
-                                              getattr(narrowing, 'positions', None))):
+            for v in sorted(post_op_read_vars(narrowing.post_ops if narrowing else (),
+                                              narrowing.positions if narrowing else None)):
                 if v not in server_vars:
                     server_vars.append(v)
         except Exception:

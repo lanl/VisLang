@@ -157,7 +157,7 @@ def _inspect_report(path):
         return _fail(f"{type(e).__name__}: {e}")
 
     schema_tree = None
-    if getattr(info, "filetype", None) == "HDF5":
+    if info.filetype == "HDF5":
         try:
             from vislang.formats import schema_binding
             schema_tree = schema_binding.extract_schema(path)

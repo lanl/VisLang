@@ -321,10 +321,10 @@ def note_source(read_from=None, info=None, fingerprint=None, site=None,
         if fingerprint:
             src["fingerprint"] = fingerprint
         if info is not None:
-            src["filetype"] = getattr(info, "filetype", None)
-            src["columns"] = list(getattr(info, "variables", []) or [])
+            src["filetype"] = info.filetype
+            src["columns"] = list(info.variables)
             if src.get("uri") is None:
-                src["uri"] = getattr(info, "filepath", None)
+                src["uri"] = info.filepath
         if columns is not None:
             src["columns"] = list(columns)
         if filetype:
@@ -1027,7 +1027,7 @@ def _assemble(per_step, out_path, fmt, degraded_from, series):
     last = loadeds[-1]
     data = last.data or {}
     grid = _is_grid(data)
-    comp = (getattr(last, "compression_info", None) or {}).get("variables") or {}
+    comp = (last.compression_info or {}).get("variables") or {}
     cast = list(_pipe.get("cast") or [])
     out_fmt = _out_format(fmt, out_path)
     ext = os.path.splitext(out_path)[1].lower()

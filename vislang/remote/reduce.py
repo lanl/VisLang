@@ -599,8 +599,8 @@ def _row_cutting(narrowing):
     On a grid a threshold NaN-fills (shape preserved, bytes knowable); on particles
     it removes rows, so the transferred count is only known after the read."""
     from vislang.interpreter.narrowing import RowMask, RowSample
-    return any(isinstance(op, (RowMask, RowSample))
-               for op in (getattr(narrowing, "post_ops", ()) or ()))
+    return narrowing is not None and any(isinstance(op, (RowMask, RowSample))
+                                         for op in narrowing.post_ops)
 
 
 def _info_from_schema(uri, schema):

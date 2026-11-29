@@ -3,7 +3,7 @@ import copy
 
 
 def compress(
-    dataset_info,
+    cut,
     variables,
     error_bound,
     mode='auto'
@@ -13,7 +13,7 @@ def compress(
     Uses an in-memory HDF5 file — no disk I/O.
 
     Args:
-        dataset_info: the Cut read from an HDF5 source
+        cut:          the Cut read from an HDF5 source
         variables:    List of variable names to compress
         error_bound:  Loss tolerance
                         'absolute': max |original - compressed|
@@ -27,26 +27,26 @@ def compress(
           .compressed_bytes[var] — raw in-memory HDF5 bytes (ready to write to disk)
           .compression_info      — ratios, errors, methods per variable
     """
-    if dataset_info.filetype != 'HDF5':
+    if cut.filetype != 'HDF5':
         raise ValueError(
             f"compress() only supports HDF5 sources, but this one is "
-            f"{dataset_info.filetype}. The compressor writes through h5py's "
+            f"{cut.filetype}. The compressor writes through h5py's "
             f"SPERR/Zstd filters, so the source must be HDF5 for now; narrow "
             f"with region()/subsample() instead to cut the result down.")
 
-    if not dataset_info.data:
+    if not cut.data:
         raise ValueError("compress() needs data read by a spec; there is none here.")
 
     if not isinstance(variables, list):
         variables = list(variables)
 
-    invalid = set(variables) - set(dataset_info.data.keys())
+    invalid = set(variables) - set(cut.data.keys())
     if invalid:
         raise ValueError(f"Variables not found in dataset: {invalid}")
 
-    compressed_info = copy.deepcopy(dataset_info)
-    compressed_info.compressed_bytes = {}
-    compressed_info.compression_info = {
+    compressed = copy.deepcopy(cut)
+    compressed.compressed_bytes = {}
+    compressed.compression_info = {
         'compressed': True,
         'variables': {},
         'total_original_size_mb': 0,
@@ -54,7 +54,7 @@ def compress(
     }
 
     for var in variables:
-        original_data = dataset_info.data[var]
+        original_data = cut.data[var]
 
         if not np.issubdtype(original_data.dtype, np.number):
             print(f"Skipping non-numeric variable: {var}")
@@ -68,15 +68,15 @@ def compress(
             original_data, error_bound, var_mode, var
         )
 
-        compressed_info.data[var] = compressed_data
+        compressed.data[var] = compressed_data
         if compressed_bytes is not None:
-            compressed_info.compressed_bytes[var] = compressed_bytes
+            compressed.compressed_bytes[var] = compressed_bytes
 
-        compressed_info.compression_info['variables'][var] = metadata
-        compressed_info.compression_info['total_original_size_mb'] += metadata['original_size_mb']
-        compressed_info.compression_info['total_compressed_size_mb'] += metadata['compressed_size_mb']
+        compressed.compression_info['variables'][var] = metadata
+        compressed.compression_info['total_original_size_mb'] += metadata['original_size_mb']
+        compressed.compression_info['total_compressed_size_mb'] += metadata['compressed_size_mb']
 
-    info = compressed_info.compression_info
+    info = compressed.compression_info
     if info['variables']:
         total_ratio = info['total_original_size_mb'] / max(info['total_compressed_size_mb'], 1e-10)
         info['total_compression_ratio'] = total_ratio
@@ -84,7 +84,7 @@ def compress(
               f"{total_ratio:.2f}x overall  "
               f"({info['total_original_size_mb']:.1f} MB → {info['total_compressed_size_mb']:.1f} MB)")
 
-    return compressed_info
+    return compressed
 
 
 def _compress_variable(data, error_bound, mode, var_name):
@@ -182,12 +182,12 @@ def _error_bound_to_psnr(relative_error_bound):
     return 20 * np.log10(1.0 / relative_error_bound)
 
 
-def print_compression_summary(dataset_info):
-    if not (dataset_info.compression_info or {}).get('compressed'):
+def print_compression_summary(cut):
+    if not (cut.compression_info or {}).get('compressed'):
         print("Dataset is not compressed")
         return
 
-    info = dataset_info.compression_info
+    info = cut.compression_info
     print("\n" + "=" * 70)
     print("COMPRESSION SUMMARY")
     print("=" * 70)

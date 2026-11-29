@@ -119,7 +119,7 @@ def _describe_ast(chain):
 def _describe_schema(info, where):
     """What inspect returned — the schema the static checks run against."""
     pos = (f", positions={tuple(info.positions)}"
-           if getattr(info, "positions", None) else "")
+           if info.positions else "")
     return (f"inspect {where} → {info.filetype}: vars={list(info.variables)}, "
             f"dims={info.wire_dimensions()}{pos}")
 
@@ -284,7 +284,7 @@ def _chain(terminal):
 def _modality(info):
     """'particles' if the dataset has coordinate vars / a particle count, else
     'grid'. Decides how region/subsample/threshold lower."""
-    if getattr(info, "positions", None):
+    if info.positions:
         return "particles"
     if info.rows is not None:
         return "particles"
@@ -1105,7 +1105,7 @@ def _lower(info, middle, steps, label=None):
         if ranges:
             echo["grid_ranges"] = [(r.start, r.stop, r.step) for r in ranges]
         narrowing = Narrowing(grid_ranges=ranges,
-                              positions=getattr(info, "positions", None))
+                              positions=info.positions)
     else:
         total = info.rows or 0
         echo, rows = {}, None
@@ -1114,7 +1114,7 @@ def _lower(info, middle, steps, label=None):
             echo["particles"] = slice(None, None, f) if isinstance(f, int) else f
             rows = sample_rows(f, total) if total else None
         narrowing = Narrowing(rows=rows, row_count=total,
-                              positions=getattr(info, "positions", None))
+                              positions=info.positions)
 
     narrowing.post_ops = tuple(post_ops)
     narrowing.project = tuple(keep) if keep is not None else None

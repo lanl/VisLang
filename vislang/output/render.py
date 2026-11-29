@@ -153,7 +153,7 @@ def url():
 # ---------------------------------------------------------------------------
 # The render entry point used by the MCP render() verb
 # ---------------------------------------------------------------------------
-def render_volume(dataset_info, cmap=None, opacity=None):
+def render_volume(cut, cmap=None, opacity=None):
     """Render every 3-D field in a Cut as a k3d volume and serve
     it. Returns the viewer URL.
 
@@ -163,10 +163,10 @@ def render_volume(dataset_info, cmap=None, opacity=None):
     opacity: override the transfer function (k3d flat [t,a,...]); default
              _OPACITY_FN.
     """
-    if not dataset_info.data:
+    if not cut.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
-    data = dataset_info.data
+    data = cut.data
     vol_vars = [k for k, v in data.items() if getattr(v, 'ndim', 0) == 3]
     if not vol_vars:
         raise ValueError(
@@ -226,19 +226,19 @@ def _local_density(pts, bounds, bins=_DENSITY_GRID):
     return np.log10(at_point + 1.0), hist
 
 
-def render_points(dataset_info, cmap=None, opacity=None):
+def render_points(cut, cmap=None, opacity=None):
     """Render particle/point data as a k3d point cloud plus a density volume.
 
     Renders every loaded point — thin it upstream with subsample() so the
     cloud stays responsive.
-    Coordinate variables come from dataset_info.positions (resolved by inspect);
+    Coordinate variables come from cut.positions (resolved by inspect);
     override at inspect with inspect(path, positions=('x','y','z')).
     """
-    if not dataset_info.data:
+    if not cut.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
-    data = dataset_info.data
-    positions = dataset_info.positions
+    data = cut.data
+    positions = cut.positions
     if positions is None:
         raise ValueError(
             f"No coordinate variables resolved for this dataset (loaded: "
@@ -331,7 +331,7 @@ def render_points(dataset_info, cmap=None, opacity=None):
 # ---------------------------------------------------------------------------
 # The render() DSL verb — routes by data shape, serves to the browser
 # ---------------------------------------------------------------------------
-def render(dataset_info, cmap=None, opacity=None):
+def render(cut, cmap=None, opacity=None):
     """Serve the loaded dataset to the browser viewer (k3d/WebGL, headless).
 
     3-D fields render as volume(s); particle/point data renders as a point cloud
@@ -347,14 +347,14 @@ def render(dataset_info, cmap=None, opacity=None):
     Particle coordinates come from info.positions (resolved by inspect); override
     with inspect(path, positions=('x','y','z')).
     """
-    if not dataset_info.data:
+    if not cut.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
-    data = dataset_info.data
+    data = cut.data
     if any(getattr(v, 'ndim', 0) == 3 for v in data.values()):
-        view_url = render_volume(dataset_info, cmap=cmap, opacity=opacity)
+        view_url = render_volume(cut, cmap=cmap, opacity=opacity)
         print(f"[render] served k3d volume -> {view_url}")
     else:
-        view_url = render_points(dataset_info, cmap=cmap, opacity=opacity)
+        view_url = render_points(cut, cmap=cmap, opacity=opacity)
         print(f"[render] served k3d point cloud -> {view_url}")
-    return dataset_info
+    return cut
