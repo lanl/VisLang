@@ -25,7 +25,7 @@ import os
 import re
 import sys
 
-from vislang.formats.dataset_info import SourceInfo
+from vislang.formats.source_info import SourceInfo
 from vislang.formats.schema import Schema
 from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
                       UnsupportedFormatError, NeedsAdapterError)

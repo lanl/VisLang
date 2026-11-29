@@ -28,8 +28,7 @@ import numpy as np
 
 from vislang.formats.adapters import (get_adapter_for_info, _resolve_variables,
                                      adapter_capabilities)
-from vislang.formats.dataset_info import (cell_placement, narrowed_geometry,
-                                          coarsened_geometry)
+from vislang.formats import geometry as geo
 from vislang.formats.schema import ReadRequest
 from vislang.interpreter.cut import Cut
 from vislang.interpreter.narrowing import (AxisRange, row_mask_from,
@@ -116,11 +115,10 @@ def _source_geometry(info):
         # read from the file — a stand-in for a remote source keeps the
         # geometry the remote returned with the data.
         grid = info.grid
-        if grid is not None and not getattr(info, 'positions', None) \
-                and getattr(info, 'geometry_known', True):
-            return cell_placement(len(grid))
+        if grid is not None and not info.positions and info.geometry_known:
+            return geo.cell_placement(len(grid))
         return geom
-    if geom.get('kind') != 'structured' or geom.get('points') is not None:
+    if not isinstance(geom, geo.CurvilinearUnread):
         return geom
     reader = getattr(get_adapter_for_info(info), 'read_geometry', None)
     return reader(info.filepath) if reader is not None else None
@@ -231,10 +229,10 @@ def _settle(info, data, geometry, narrowing, variables, extra, done=0):
     # Track where the block we just read sits in the source. Without this a
     # cropped grid would be written out at the source's origin and land in the
     # wrong place in world space — and two timesteps' ROIs would not align.
-    geometry = narrowed_geometry(geometry, narrowing.grid_ranges)
+    geometry = geo.narrowed(geometry, narrowing.grid_ranges)
     for op in post_ops:                   # a block's value sits at the block's centre
         if isinstance(op, Coarsen):
-            geometry = coarsened_geometry(geometry, op.factors)
+            geometry = geo.coarsened(geometry, op.factors)
     return Cut(info.filepath, info.filetype, data, variables, positions=info.positions,
                geometry=geometry, attributes=copy.deepcopy(info.attributes))
 

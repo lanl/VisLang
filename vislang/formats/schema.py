@@ -32,11 +32,12 @@ class Schema:
     `grid` is the shape of the file's grid, `rows` the length of its point or
     table columns. Most files have one or the other; a few have both (a yt
     dataset with particles in a mesh, a FITS file with an image and a table).
-    `geometry` is where the grid sits, or None when the file does not say."""
+    `geometry` is where the grid sits (geometry.py), or None when the file
+    does not say."""
     variables: tuple[Variable, ...]
     grid: tuple[int, ...] | None = None
     rows: int | None = None
-    geometry: dict | None = None
+    geometry: object = None
     attributes: Mapping[str, Any] = field(default_factory=dict)
 
     @property

@@ -172,7 +172,7 @@ def _remote_fetch_gate(uri, sink, terminal, steps, approved, fallback=False):
     try:
         from vislang.remote.download import (establish_connection, remote_stat,
                                   measure_bandwidth, _parse_remote)
-        from vislang.formats.dataset_info import SourceInfo
+        from vislang.formats.source_info import SourceInfo
         from vislang.interpreter.estimate import estimate_plan_cost
         norm = _normalize_remote(uri)
         _, _, remote_path = _parse_remote(norm)
@@ -645,7 +645,7 @@ def _deduct_cached(full, share, info, narrowing, sink_kind, bw, pts):
     the cache first and prices only what is missing, so the estimate does too.
     The result size stays the whole request's — it is materialized either way."""
     from vislang.interpreter.estimate import estimate_plan_cost, CostEstimate
-    from vislang.formats.dataset_info import GEOMETRY_KEY
+    from vislang.formats.geometry import GEOMETRY_KEY
     n, need, missing = share["n"], share["n_needed"], share["missing"] or []
     if need == 0:
         derived = share.get("derived")
@@ -1286,11 +1286,10 @@ def _output_root(path):
 
 def _box_space(info, grid):
     """How a dry run's box listing is to be read."""
-    from vislang.formats.dataset_info import in_cells
+    from vislang.formats import geometry as geo
     if grid is None:
         return "world coordinates"
-    geometry = getattr(info, "geometry", None)
-    if geometry and not in_cells(geometry):
+    if geo.is_physical(info.geometry):
         return "cells the world-coordinate boxes select, clipped to the grid"
     return "index space, clipped to the grid"
 
@@ -1558,7 +1557,7 @@ def _fetch_remote_series(src, middle, ts_nodes, sink, terminal, steps, approved,
     Returns (held result, None) when the fetch is over budget and not
     `approved`, else (None, local folder). `fallback` marks a fetch the run fell
     back to (its hold asks for allow_fetch, approval.py)."""
-    from vislang.formats.dataset_info import SourceInfo
+    from vislang.formats.source_info import SourceInfo
     from vislang.formats.inspect import remote_timestep_files_stat
     from vislang.interpreter.estimate import estimate_plan_cost
     from vislang.remote.download import (establish_connection, transfer, _parse_remote,

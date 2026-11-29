@@ -9,7 +9,7 @@ class Cut:
 
     `data` holds every array read: the output `variables`, plus a point set's
     `positions` when they were read for a region. `geometry` places a grid's
-    cells in its source (dataset_info.py describes the forms it takes).
+    cells in its source (formats/geometry.py describes the forms it takes).
     `attributes` are the source's own, carried so a save can write back the
     ones its format needs (GenericIO's box size, a netCDF history line).
     """

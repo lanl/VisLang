@@ -133,8 +133,8 @@ def _jsonable_attrs(attributes):
 
 def _geometry_desc(info):
     """The schema's description of where `info`'s grid sits (no points)."""
-    from vislang.formats.dataset_info import geometry_descriptor
-    return geometry_descriptor(getattr(info, "geometry", None))
+    from vislang.formats import geometry as geo
+    return geo.descriptor(info.geometry)
 
 
 def _inspect_report(path):
@@ -364,7 +364,7 @@ def _run_folder_delta(text, manifest_path, outdir, dedupe_geometry=False):
     with timing.phase("import"):
         import numpy as np
         from vislang.dsl.nodes import upstream_of
-        from vislang.formats.dataset_info import GEOMETRY_KEY, encode_geometry
+        from vislang.formats.geometry import GEOMETRY_KEY, encode
         from vislang.formats.inspect import timestep_files, inspect_file
         from vislang.interpreter.planner import _materialize_units
         from vislang.interpreter.track import tagged_region
@@ -440,7 +440,7 @@ def _run_folder_delta(text, manifest_path, outdir, dedupe_geometry=False):
                             bundle[delta_key(label, tag, var)] = np.asarray(arr)
                     if geom:
                         key = delta_key(label, tag, GEOMETRY_KEY)
-                        arr = np.ascontiguousarray(encode_geometry(loaded.geometry))
+                        arr = np.ascontiguousarray(encode(loaded.geometry))
                         if dedupe_geometry:
                             h = hashlib.sha256(f"{arr.dtype.str}{arr.shape}".encode())
                             h.update(arr.tobytes())

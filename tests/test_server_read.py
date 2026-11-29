@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from vislang.formats.dataset_info import SourceInfo
+from vislang.formats.source_info import SourceInfo
 from vislang.interpreter.narrowing import Narrowing, AxisRange, Coarsen, VoxelMask, Predicate
 import vislang.interpreter.estimate as E
 

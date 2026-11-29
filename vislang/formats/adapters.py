@@ -16,9 +16,7 @@ import re
 
 import numpy as np
 
-from vislang.formats.dataset_info import (geometry_from_edges, geometry_from_arrays,
-                                          structured_geometry, structured_pending,
-                                          uniform_geometry)
+from vislang.formats import geometry as geo
 from vislang.formats.schema import Schema, Variable
 
 
@@ -356,8 +354,8 @@ class NetCDFAdapter(FormatAdapter):
         if grid_dims is not None and len(grid_dims) == 3 and all(d in axes for d in grid_dims):
             got = [axes[d] for d in grid_dims]
             if all(even and a.size > 1 and a[1] > a[0] for a, even in got):
-                geometry = uniform_geometry([a[0] for a, _ in got],
-                                            [a[1] - a[0] for a, _ in got])
+                geometry = geo.uniform([a[0] for a, _ in got],
+                                       [a[1] - a[0] for a, _ in got])
         return Schema(tuple(variables), grid=grid, geometry=geometry,
                       attributes=attributes)
 
@@ -733,9 +731,9 @@ class YTAdapter(FormatAdapter):
         # uniform geometry. Absent either, geometry stays None (index space).
         geometry = None
         if grid is not None:
-            geometry = geometry_from_edges(attributes.get('domain_left_edge'),
-                                           attributes.get('domain_right_edge'),
-                                           attributes.get('domain_dimensions'))
+            geometry = geo.from_edges(attributes.get('domain_left_edge'),
+                                      attributes.get('domain_right_edge'),
+                                      attributes.get('domain_dimensions'))
         # The location says whether to read a covering grid or all_data.
         variables = tuple(Variable(v, location={"field": v, "grid": grid is not None})
                           for v in names)
@@ -959,7 +957,7 @@ class VTKAdapter(FormatAdapter):
                 f"{os.path.basename(filepath)} has no point data arrays to read")
         points = header["points"] if header["type"] == 'StructuredGrid' else None
         return Schema(tuple(variables), grid=shape, attributes=attributes,
-                      geometry=structured_pending(np.dtype(points).itemsize if points else None))
+                      geometry=geo.CurvilinearUnread(np.dtype(points).itemsize if points else None))
 
     def _inspect_mesh(self, filepath, mesh):
         kind = type(mesh).__name__
@@ -983,9 +981,8 @@ class VTKAdapter(FormatAdapter):
             if kind == 'ImageData':
                 # A cut Sieve placed among its source's cells says so in its
                 # field data; read it back in those cells, not as metres.
-                in_cells = 'sieve_in_cells' in mesh.field_data.keys()
-                geometry = uniform_geometry(mesh.origin, mesh.spacing,
-                                            space="cells" if in_cells else None)
+                geometry = geo.uniform(mesh.origin, mesh.spacing,
+                                       in_cells='sieve_in_cells' in mesh.field_data.keys())
                 attributes['vtk_origin'] = [float(v) for v in mesh.origin]
                 attributes['vtk_spacing'] = [float(v) for v in mesh.spacing]
             else:
@@ -993,7 +990,7 @@ class VTKAdapter(FormatAdapter):
                 # position (a terrain-following z differs per column), so no
                 # origin + spacing describes it. Say the points exist; they are
                 # bulk data, read with the arrays (read_geometry).
-                geometry = structured_pending(
+                geometry = geo.CurvilinearUnread(
                     int(np.asarray(mesh.points).dtype.itemsize)
                     if kind == 'StructuredGrid' else None)
         else:
@@ -1064,7 +1061,7 @@ class VTKAdapter(FormatAdapter):
         # VTK numbers points x-fastest; (nz, ny, nx) C-order, then axes swapped
         # so index [i, j, k] is the point at x=i, y=j, z=k like every array.
         pts = np.asarray(mesh.points).reshape(nz, ny, nx, 3).transpose(2, 1, 0, 3)
-        return structured_geometry(np.array(pts, order='C'))      # a copy, as _column
+        return geo.curvilinear(np.array(pts, order='C'))      # a copy, as _column
 
 
 # The last VTK file read (VTKAdapter._read): one entry, replaced by the next file.
@@ -1163,10 +1160,10 @@ class NpzAdapter(FormatAdapter):
         geometry = None
         if grid is not None:
             if 'sieve_points' in headers:
-                geometry = structured_pending()      # bulk: read with the data
+                geometry = geo.CurvilinearUnread()      # bulk: read with the data
             elif 'sieve_origin' in headers and 'sieve_spacing' in headers:
                 with np.load(filepath, allow_pickle=False) as z:
-                    geometry = geometry_from_arrays(
+                    geometry = geo.from_arrays(
                         {k: z[k] for k in ('sieve_origin', 'sieve_spacing',
                                            'sieve_in_cells') if k in z.files})
 
@@ -1183,7 +1180,7 @@ class NpzAdapter(FormatAdapter):
         with np.load(filepath, allow_pickle=False) as z:
             if 'sieve_points' not in z.files:
                 return None
-            return structured_geometry(z['sieve_points'])
+            return geo.curvilinear(z['sieve_points'])
 
 
 # ---------------------------------------------------------------------------

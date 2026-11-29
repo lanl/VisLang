@@ -18,7 +18,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from vislang.dsl.compose import compose_spec, view_box_to_region, check_spec, _round
-from vislang.formats.dataset_info import uniform_geometry, world_box_to_cells
+from vislang.formats import geometry as geo
 from decimal import ROUND_CEILING, ROUND_FLOOR
 
 PASS = []
@@ -117,7 +117,7 @@ def test_boxes():
 
     rng = random.Random(7)
     grid = (32, 32, 32)
-    ident = uniform_geometry((0, 0, 0), (1, 1, 1))
+    ident = geo.uniform((0, 0, 0), (1, 1, 1))
     agree = True
     for _ in range(300):
         lo = [rng.uniform(-3, 33) for _ in range(3)]
@@ -126,7 +126,7 @@ def test_boxes():
             axes, _ = view_box_to_region(CELLS, {"lo": lo, "hi": hi})
         except ValueError:
             continue
-        want, _ = world_box_to_cells(ident, grid, {a: (lo[a], hi[a]) for a in range(3)})
+        want, _ = geo.box_to_cells(ident, grid, {a: (lo[a], hi[a]) for a in range(3)})
         got = dict(axes)
         for a, name in enumerate("xyz"):
             full = (0, grid[a])

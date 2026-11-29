@@ -12,7 +12,7 @@ the numbers were read even when the spec left it open.
 
 On a grid, a region is rewritten here in the file's own ARRAY indices and
 marked `coords="index"` — an internal value no spec writes. A world box
-becomes the samples it selects (dataset_info.world_box_to_cells); cells on a
+becomes the samples it selects (geometry.box_to_cells); cells on a
 file Sieve placed among its source's cells (a cut of a grid with no geometry,
 whose cell 100 is its array index 0) are shifted and scaled to the file's own
 indices; plain cells are already array indices. Everything downstream —
@@ -29,7 +29,7 @@ import dataclasses
 import math
 
 from vislang.dsl.nodes import RegionNode
-from vislang.formats.dataset_info import in_cells, world_box_to_cells
+from vislang.formats import geometry as geo
 
 _AXES = ("x", "y", "z")
 _AXIS_INDEX = {a: i for i, a in enumerate(_AXES)}
@@ -51,10 +51,9 @@ def decide(info, node):
         return "world"
     if node.coords == "cells":
         return "cells"
-    if not getattr(info, "geometry_known", True):
+    if not info.geometry_known:
         return node.coords                  # "world" kept, None stays undecided
-    geometry = getattr(info, "geometry", None)
-    has = bool(geometry) and not in_cells(geometry)   # a physical position
+    has = geo.is_physical(info.geometry)
     if node.coords == "world" and not has:
         raise ValueError("region(coords='world'): this grid does not say where it "
                          "sits in space (no origin/spacing or point positions in "
@@ -108,21 +107,21 @@ def _resolve(info, node, steps, read_points, label, convert):
                                                 f"box {t!r}", steps))
                            for t, rows in node.tag_ranges)
         _note(steps, f"region: named boxes placed in world coordinates on the "
-                     f"file's {geometry['kind']} geometry")
+                     f"file's {_kind(geometry)} geometry")
         return dataclasses.replace(node, tags=tags, tag_ranges=tag_ranges,
                                    coords="index")
     if node.step_ranges:
         rows = _bounds_to_cells(geometry, grid, node.step_ranges, label, "region",
                                 steps)
         _note(steps, f"region: per-timestep bounds placed in world coordinates on "
-                     f"the file's {geometry['kind']} geometry")
+                     f"the file's {_kind(geometry)} geometry")
         return dataclasses.replace(node, step_ranges=rows, coords="index")
     if node.per_step:
         size, rows, step_sizes = _centres_to_cells(geometry, grid, node.size,
                                                    node.centers, node.step_sizes,
                                                    label, "region")
         _note(steps, f"region: box centres placed in world coordinates on the "
-                     f"file's {geometry['kind']} geometry")
+                     f"file's {_kind(geometry)} geometry")
         return dataclasses.replace(node, size=size, centers=rows,
                                    step_sizes=step_sizes, coords="index")
     return _ranges_to_cells(node, geometry, grid, steps)
@@ -137,12 +136,11 @@ def _cells_to_index(info, node, steps, label):
     Cells are whole indices: a bound like 6.0 is read as 6, and a fraction is
     refused here — before any read — rather than rounded one way or the other."""
     node = _whole_cells(node)
-    geometry = getattr(info, "geometry", None)
-    if not in_cells(geometry) or (all(v == 0 for v in geometry["origin"])
-                                  and all(v == 1 for v in geometry["spacing"])):
+    geometry = info.geometry
+    if geometry == geo.cell_placement() or not geo.in_cells(geometry):
         return dataclasses.replace(node, coords="index")
     grid = tuple(int(v) for v in info.grid)
-    o, s = geometry["origin"], geometry["spacing"]
+    o, s = geometry.origin, geometry.spacing
     if node.tagged:
         tags = tuple((t, *_centres_to_cells(geometry, grid, size, rows, step_sizes,
                                             label, f"box {t!r}"))
@@ -259,23 +257,25 @@ def _source_cell_rows(rows, grid, origin, spacing):
     return tuple(out)
 
 
+def _kind(geometry):
+    """The geometry's kind, as a placement note names it."""
+    return "uniform" if isinstance(geometry, geo.Uniform) else "structured"
+
+
 def _geometry(info, read_points):
     """`info`'s geometry with any listed points read in, or None when they are
     bulk data this side was told not to read (or cannot: a remote stand-in).
     Points read here are kept on `info`, so materialize does not read them
     again."""
-    geometry = getattr(info, "geometry", None)
-    if not geometry:
-        return None                         # not reported: decided where read
-    if geometry.get("kind") != "structured" or geometry.get("points") is not None \
-            or geometry.get("sample") is not None:      # a sample: pricing only
-        return geometry
+    geometry = info.geometry
+    if not isinstance(geometry, geo.CurvilinearUnread):
+        return geometry                     # None: not reported, decided where read
     from vislang.formats.inspect import is_remote
     if not read_points or is_remote(info.filepath):
         return None
     from vislang.interpreter.load import _source_geometry
     geometry = _source_geometry(info)
-    if geometry is None or geometry.get("points") is None:
+    if not isinstance(geometry, geo.Curvilinear):
         raise ValueError("region: this grid lists each point's position, but they "
                          "could not be read to place a world-coordinate box")
     info.geometry = geometry
@@ -288,7 +288,7 @@ def _ranges_to_cells(node, geometry, grid, steps):
         if axis not in _AXIS_INDEX:
             raise ValueError(f"region axis {axis!r} not one of x, y, z")
         box[_AXIS_INDEX[axis]] = (lo, hi)
-    cells, clipped = world_box_to_cells(geometry, grid, box)
+    cells, clipped = geo.box_to_cells(geometry, grid, box)
     if not cells:
         # The box holds the whole grid: say so with one full axis rather than
         # an empty region, which no plan accepts.
@@ -305,7 +305,7 @@ def _ranges_to_cells(node, geometry, grid, steps):
 
 def _bounds_to_cells(geometry, grid, rows, label, who, steps):
     """A bounds box's per-timestep rows (label, ranges) in cells: each world
-    box becomes the samples it selects (world_box_to_cells, bounds inclusive,
+    box becomes the samples it selects (geo.box_to_cells, bounds inclusive,
     clipped to the grid as a fixed world box is). Only timestep `label`'s row
     when it is given."""
     if label is not None:
@@ -320,7 +320,7 @@ def _bounds_to_cells(geometry, grid, rows, label, who, steps):
             box[_AXIS_INDEX[axis]] = (lo, hi)
         at = f" at timestep #{lab}" if lab is not None else ""
         try:
-            cells, clipped = world_box_to_cells(geometry, grid, box)
+            cells, clipped = geo.box_to_cells(geometry, grid, box)
         except ValueError as e:
             raise ValueError(f"{who}{at}: {e}") from None
         if not cells:
@@ -348,8 +348,8 @@ def _centres_to_cells(geometry, grid, size, rows, step_sizes, label, who):
             tuple(r for r in rows if r[0] is None)
         rows = mine or rows
     sizes = dict(step_sizes)
-    if geometry["kind"] == "uniform":
-        o, s = geometry["origin"], geometry["spacing"]
+    if isinstance(geometry, geo.Uniform):
+        o, s = geometry.origin, geometry.spacing
 
         def to_idx(c, a):
             return (c - o[a]) / s[a]
@@ -370,7 +370,7 @@ def _centres_to_cells(geometry, grid, size, rows, step_sizes, label, who):
         box = {a: (c - v / 2, c + v / 2) for a, (c, v) in enumerate(zip(centre, sz))
                if v is not None}
         try:
-            cells, _ = world_box_to_cells(geometry, grid, box)
+            cells, _ = geo.box_to_cells(geometry, grid, box)
         except ValueError as e:
             at = f" at timestep #{lab}" if lab is not None else ""
             raise ValueError(f"{who}{at}: {e}") from None

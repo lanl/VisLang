@@ -95,27 +95,25 @@ def inspect(uri, positions=None):
 
 def describe(info):
     """What a client needs to know about one inspected file (a SourceInfo)."""
-    from vislang.formats.dataset_info import geometry_descriptor, in_cells
+    from vislang.formats import geometry as geo
     points = bool(info.positions) or info.rows is not None
     grid = list(info.grid) if not points and info.grid else None
-    geometry = getattr(info, "geometry", None)
-    gdesc = geometry_descriptor(geometry)
+    geometry = info.geometry
     if points:
         coords, bounds, ext = "world", None, ".vtp"
     else:
-        physical = bool(geometry) and not in_cells(geometry)
-        coords = "world" if physical else "cells"
-        ext = ".vts" if (geometry or {}).get("kind") == "structured" else ".vti"
+        coords = "world" if geo.is_physical(geometry) else "cells"
+        ext = ".vts" if isinstance(geometry, geo.CURVILINEAR) else ".vti"
         bounds = _bounds(grid, geometry)
     itemsizes = {k: int(v) for k, v in (info.itemsizes or {}).items()}
     d = {"filetype": info.filetype,
          "modality": "particles" if points else "grid",
          "grid": grid,
          "particles": int(info.rows) if points and info.rows is not None else None,
-         "positions": list(info.positions) if getattr(info, "positions", None) else None,
+         "positions": list(info.positions) if info.positions else None,
          "variables": list(info.variables),
          "itemsizes": itemsizes,
-         "geometry": gdesc,
+         "geometry": geo.descriptor(geometry),
          "coords": coords,
          "bounds": bounds,
          "out_ext": ext,
@@ -129,13 +127,14 @@ def _bounds(grid, geometry):
     on this grid, or None when only the points could tell (curvilinear)."""
     if not grid:
         return None
-    if not geometry:
+    from vislang.formats import geometry as geo
+    if geometry is None:
         return [[0, n - 1] for n in grid]
-    if geometry.get("kind") != "uniform":
+    if not isinstance(geometry, geo.Uniform):
         return None
     out = []
     for a, n in enumerate(grid):
-        o, s = geometry["origin"][a], geometry["spacing"][a]
+        o, s = geometry.origin[a], geometry.spacing[a]
         first, last = o, o + (n - 1) * s
         out.append([min(first, last), max(first, last)])
     return out

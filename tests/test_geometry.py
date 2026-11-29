@@ -36,8 +36,8 @@ import pyvista as pv
 from test_region_tags import _install_fake_remote, EXECS, MANIFESTS
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import source, region, fields, save, subsample, threshold, timesteps
-from vislang.formats.dataset_info import (GEOMETRY_KEY, encode_geometry, decode_geometry,
-                                          uniform_geometry, structured_geometry)
+from vislang.formats.geometry import GEOMETRY_KEY
+from vislang.formats import geometry as geo
 from vislang.formats.inspect import inspect_file
 from vislang.interpreter.planner import plan_pipeline
 from vislang.remote.catalog import ExtentCatalog
@@ -172,8 +172,8 @@ def test_npz_reader():
               and np.allclose(z["sieve_spacing"], [1.0, 1.0, 4.0]),
               (z.get("sieve_origin"), z.get("sieve_spacing")))
     info = inspect_file(first)
-    check("npz: geometry read back", info.geometry["kind"] == "uniform"
-          and np.allclose(info.geometry["origin"], [102.0, 201.0, 300.0]), info.geometry)
+    check("npz: geometry read back", isinstance(info.geometry, geo.Uniform)
+          and np.allclose(info.geometry.origin, [102.0, 201.0, 300.0]), info.geometry)
     again = os.path.join(d, "again.vti")
     run(save(region(source(first), x=(1, 4), z=(2, 6), coords="cells"), again))
     arrays, _, mesh = read_grid(again)
@@ -199,8 +199,7 @@ def test_structured_local():
     P, F = terrain_points(), terrain_fields()
     info = inspect_file(src)
     check("vts: inspect marks listed points, reads none, states their size",
-          info.geometry == {"kind": "structured", "points": None,
-                            "itemsize": P.dtype.itemsize}, info.geometry)
+          info.geometry == geo.CurvilinearUnread(P.dtype.itemsize), info.geometry)
 
     cut = np.s_[2:10:2, 1:9, 0:6:3]
     out = os.path.join(d, "cut.vts")
@@ -307,20 +306,20 @@ def test_catalog_geometry():
     big = {"grid_ranges": [[0, 12, 1], [0, 10, 1], [0, 8, 1]]}
     small = {"grid_ranges": [[2, 10, 2], [3, 7, 1], [4, 8, 1]]}
     P = terrain_points()
-    cat.store("s1", GEOMETRY_KEY, big, encode_geometry(structured_geometry(P)))
-    got = decode_geometry(cat.lookup("s1", GEOMETRY_KEY, small))
+    cat.store("s1", GEOMETRY_KEY, big, geo.encode(geo.curvilinear(P)))
+    got = geo.decode(cat.lookup("s1", GEOMETRY_KEY, small))
     check("catalog: listed points sliced like the data",
-          got is not None and np.array_equal(got["points"], P[2:10:2, 3:7, 4:8]))
+          got is not None and np.array_equal(got.points, P[2:10:2, 3:7, 4:8]))
     cat.store("s2", GEOMETRY_KEY, big,
-              encode_geometry(uniform_geometry((10, 20, 30), (0.5, 1, 2))))
-    got = decode_geometry(cat.lookup("s2", GEOMETRY_KEY, small))
+              geo.encode(geo.uniform((10, 20, 30), (0.5, 1, 2))))
+    got = geo.decode(cat.lookup("s2", GEOMETRY_KEY, small))
     check("catalog: a uniform origin moves with the cut",
-          got is not None and np.allclose(got["origin"], (11, 23, 38))
-          and np.allclose(got["spacing"], (1, 1, 2)), got)
-    cat.store("s3", GEOMETRY_KEY, big, encode_geometry(None))
+          got is not None and np.allclose(got.origin, (11, 23, 38))
+          and np.allclose(got.spacing, (1, 1, 2)), got)
+    cat.store("s3", GEOMETRY_KEY, big, geo.encode(None))
     got = cat.lookup("s3", GEOMETRY_KEY, small)
     check("catalog: 'no geometry' is cached too (index space, not a miss)",
-          got is not None and decode_geometry(got) is None)
+          got is not None and geo.decode(got) is None)
 
 
 # ---------------------------------------------------------------------------

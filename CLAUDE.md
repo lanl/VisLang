@@ -162,8 +162,10 @@ the rule that layer owns — read those first when working inside a folder.
   shape or row count, geometry, attributes) and its `read_part` is handed a
   `ReadRequest` (a grid box and/or rows), nothing else. `inspect.py`
   `inspect_file` → `adapters.get_adapter` (the trust ladder) → the reader's
-  `Schema` → `SourceInfo.from_schema` in `dataset_info.py` (what the rest of
-  the pipeline carries; it also owns `geometry` and its narrowing algebra).
+  `Schema` → `SourceInfo.from_schema` in `source_info.py` (what the rest of
+  the pipeline carries). `geometry.py` says where a grid's samples sit —
+  `Uniform`, `Curvilinear`, `CurvilinearUnread`, `CurvilinearSample` or None —
+  and how a cut, a coarsening and a world box act on it.
   `adapters.py` holds the Tier-0 readers (yt, VTK, HDF5, netCDF-3, FITS,
   GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model
   handshake (`gather_adapter_evidence`, `conform_and_freeze`);

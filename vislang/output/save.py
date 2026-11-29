@@ -55,7 +55,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vislang.formats.dataset_info import geometry_to_arrays, in_cells
+from vislang.formats import geometry as geo
 
 # Recognized output extensions -> writer format key.
 _EXT_FORMAT = {".npz": "npz", ".h5": "hdf5", ".hdf5": "hdf5", ".hdf": "hdf5",
@@ -130,8 +130,7 @@ def _write_npz(out, loaded, stamp):
     # or every point's position), which the npz reader turns back into
     # geometry — so a cut saved as .npz can be cut again and still land in the
     # right place.
-    extra = geometry_to_arrays(getattr(loaded, "geometry", None)) \
-        if _is_grid(loaded) else {}
+    extra = geo.to_arrays(loaded.geometry) if _is_grid(loaded) else {}
     if blob is not None:
         # A reserved key, skipped by the npz reader so it never surfaces as a
         # variable. np.savez needs arrays, hence the 0-d wrapper.
@@ -324,18 +323,18 @@ def _vtk_model(loaded):
         shapes = {np.asarray(a).shape for a in data.values()}
         if len(shapes) > 1:
             return None, f"3-D arrays have differing shapes {sorted(shapes)}"
-        geom = getattr(loaded, "geometry", None) or {}
-        if geom.get("kind") == "structured" and geom.get("points") is not None:
-            if tuple(np.asarray(geom["points"]).shape[:-1]) != next(iter(shapes)):
-                return None, (f"point positions {np.asarray(geom['points']).shape[:-1]} "
-                              f"do not match the grid {next(iter(shapes))}")
+        if isinstance(loaded.geometry, geo.Curvilinear):
+            listed = loaded.geometry.points.shape[:-1]
+            if listed != next(iter(shapes)):
+                return None, (f"point positions {listed} do not match the grid "
+                              f"{next(iter(shapes))}")
             return "structured", None
         return "uniform", None
     if ndims == {1}:
         lengths = {np.asarray(a).shape[0] for a in data.values()}
         if len(lengths) > 1:
             return None, f"columns have unequal lengths {sorted(lengths)}"
-        positions = getattr(loaded, "positions", None)
+        positions = loaded.positions
         if not positions:
             return None, "point output needs coordinate variables; none identified"
         missing = [p for p in positions if p not in data]
@@ -391,19 +390,20 @@ def _write_vtk(out, loaded, stamp):
     import pyvista as pv
     ext = os.path.splitext(out)[1].lower()
     model, _ = _vtk_model(loaded)
-    geom = getattr(loaded, "geometry", None) or {}
+    geom = loaded.geometry
 
     if model in ("uniform", "structured"):
         shape = np.asarray(next(iter(loaded.data.values()))).shape
         if model == "uniform":
+            placed = isinstance(geom, geo.Uniform)
             mesh = pv.ImageData(dimensions=shape,
-                                origin=geom.get("origin", (0.0, 0.0, 0.0)),
-                                spacing=geom.get("spacing", (1.0, 1.0, 1.0)))
+                                origin=geom.origin if placed else (0.0, 0.0, 0.0),
+                                spacing=geom.spacing if placed else (1.0, 1.0, 1.0))
         else:
             mesh = pv.StructuredGrid()
             # (nx, ny, nz, 3) -> VTK's x-fastest point list.
             mesh.points = np.ascontiguousarray(
-                np.asarray(geom["points"]).transpose(2, 1, 0, 3).reshape(-1, 3))
+                geom.points.transpose(2, 1, 0, 3).reshape(-1, 3))
             mesh.dimensions = shape
         if model == "uniform" and ext == ".vts":
             # A uniform grid asked for as .vts: the same points, listed.
@@ -439,7 +439,7 @@ def _write_vtk(out, loaded, stamp):
         # it in legacy .vtk, and .vtkhdf keeps time its own way.
         mesh.field_data["TimeValue"] = np.array([float(step)])
 
-    if model == "uniform" and in_cells(geom):
+    if model == "uniform" and geo.in_cells(geom):
         # Placed among the source's cells, not in physical units: say so, so
         # Sieve reads the file back in those cells (a viewer just draws it).
         mesh.field_data["sieve_in_cells"] = np.array([1], dtype=np.int8)
@@ -530,7 +530,7 @@ def _write_netcdf4(out, loaded, stamp):
     from netCDF4 import Dataset
     blob, flat = _prov_blob(loaded, stamp)
     model, _ = _vtk_model(loaded)
-    geom = getattr(loaded, "geometry", None) or {}
+    geom = loaded.geometry
 
     with Dataset(out, "w", format="NETCDF4") as ds:
         if model == "uniform":
@@ -544,7 +544,7 @@ def _write_netcdf4(out, loaded, stamp):
                 ds.createDimension(ax, int(n))
             ds.sieve_axis_order = ",".join(axes) + " (index space, matching the " \
                                                    "DSL's region/subsample axes)"
-            if geom.get("kind") == "uniform":
+            if isinstance(geom, geo.Uniform):
                 # Coordinate variables wherever the result has a placement: the
                 # source's stated geometry, or — for a source that states none —
                 # the cut's place among its source's cells (the same placement
@@ -555,10 +555,10 @@ def _write_netcdf4(out, loaded, stamp):
                 # axis X/Y as longitude/latitude and, with its default
                 # "Spherical Coordinates" on, bends the grid into a shell. A
                 # coordinate variable is already identified by its name.
-                cells = in_cells(geom)
+                cells = geom.in_cells
                 for i, ax in enumerate(axes):
                     cv = ds.createVariable(ax, "f8", (ax,))
-                    cv[:] = geom["origin"][i] + np.arange(shape[i]) * geom["spacing"][i]
+                    cv[:] = geom.origin[i] + np.arange(shape[i]) * geom.spacing[i]
                     if cells:
                         cv.units = "1"
                         cv.long_name = (f"{ax} cell index in the source (the source "

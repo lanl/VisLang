@@ -26,7 +26,7 @@ import os
 import json
 import hashlib
 
-from vislang.formats.dataset_info import SourceInfo
+from vislang.formats.source_info import SourceInfo
 from vislang.formats.schema import Schema, Variable
 
 def _bindings_dir():

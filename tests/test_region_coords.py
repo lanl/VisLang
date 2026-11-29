@@ -35,8 +35,7 @@ from vislang.dsl import reset_sinks
 from vislang.dsl.ast_serialize import (from_plan_json, to_plan_json,
                                        PlanValidationError)
 from vislang.dsl.forms import source, region, fields, save, subsample, timesteps
-from vislang.formats.dataset_info import (structured_geometry, uniform_geometry,
-                                          world_box_to_cells)
+from vislang.formats import geometry as geo
 from vislang.interpreter.planner import plan_pipeline
 from vislang.runtime import provenance
 
@@ -107,24 +106,24 @@ def test_form_and_wire():
 
 def test_conversion():
     print("== world -> cells ==")
-    g = uniform_geometry(ORIGIN, SPACING)
-    cells, clipped = world_box_to_cells(g, DIMS, {0: (100.4, 101.0)})
+    g = geo.uniform(ORIGIN, SPACING)
+    cells, clipped = geo.box_to_cells(g, DIMS, {0: (100.4, 101.0)})
     # samples at 100.0, 100.5, 101.0, ... -> 100.5 and 101.0 inside (inclusive)
     check("uniform: bounds inclusive", cells == {0: (1, 3)} and not clipped, cells)
-    cells, clipped = world_box_to_cells(g, DIMS, {0: (90.0, 100.6), 1: (None, 0.0)})
+    cells, clipped = geo.box_to_cells(g, DIMS, {0: (90.0, 100.6), 1: (None, 0.0)})
     check("uniform: clipped to the grid, open bound",
           cells == {0: (0, 2), 1: (0, 3)} and clipped == ["x"], (cells, clipped))
     raises("uniform: a box between samples holds none",
-           lambda: world_box_to_cells(g, DIMS, {0: (100.6, 100.9)}), "holds no grid sample")
+           lambda: geo.box_to_cells(g, DIMS, {0: (100.6, 100.9)}), "holds no grid sample")
     raises("uniform: a box outside the grid says where the grid is",
-           lambda: world_box_to_cells(g, DIMS, {2: (50.0, 60.0)}), "spans 2 to 9")
-    neg = uniform_geometry((10.0, 0, 0), (-1.0, 1, 1))     # samples 10, 9, 8, ...
-    cells, _ = world_box_to_cells(neg, (6, 2, 2), {0: (7.0, 8.5)})
+           lambda: geo.box_to_cells(g, DIMS, {2: (50.0, 60.0)}), "spans 2 to 9")
+    neg = geo.uniform((10.0, 0, 0), (-1.0, 1, 1))     # samples 10, 9, 8, ...
+    cells, _ = geo.box_to_cells(neg, (6, 2, 2), {0: (7.0, 8.5)})
     check("uniform: a negative spacing walks backwards", cells == {0: (2, 4)}, cells)
 
     P = terrain_points()
-    sg = structured_geometry(P)
-    cells, clipped = world_box_to_cells(sg, P.shape[:-1], {0: (-6.0, 0.0), 2: (None, 6.0)})
+    sg = geo.curvilinear(P)
+    cells, clipped = geo.box_to_cells(sg, P.shape[:-1], {0: (-6.0, 0.0), 2: (None, 6.0)})
     inside = ((P[..., 0] >= -6) & (P[..., 0] <= 0) & (P[..., 2] <= 6))
     idx = np.argwhere(inside)
     want = {a: (int(idx[:, a].min()), int(idx[:, a].max()) + 1) for a in range(3)}
@@ -132,7 +131,7 @@ def test_conversion():
     check("structured: smallest block holding every point inside",
           cells == want and not clipped, (cells, want))
     raises("structured: no point inside",
-           lambda: world_box_to_cells(sg, P.shape[:-1], {2: (500.0, 600.0)}),
+           lambda: geo.box_to_cells(sg, P.shape[:-1], {2: (500.0, 600.0)}),
            "holds no grid point")
 
 
@@ -234,7 +233,7 @@ def test_local():
     res = run(save(region(source(vts), x=(-6.0, 0.0), z=(None, 6.0)),
                    os.path.join(d, "fire_cut.vts")))
     _, pts_out, _ = read_grid(res["output"])
-    cells, _ = world_box_to_cells(structured_geometry(P), P.shape[:-1],
+    cells, _ = geo.box_to_cells(geo.curvilinear(P), P.shape[:-1],
                                   {0: (-6.0, 0.0), 2: (None, 6.0)})
     cut = tuple(slice(*cells.get(a, (0, P.shape[a]))) for a in range(3))
     check("curvilinear: cut is the covering block, points in place",
@@ -306,7 +305,7 @@ def test_remote():
                        os.path.join(TMP, "r_fire.vts")))
         reg = next(s for s in EXECS[-1]["chain"] if s["kind"] == "region")
         _, pts_out, _ = read_grid(res["output"])
-        cells, _ = world_box_to_cells(structured_geometry(P), P.shape[:-1],
+        cells, _ = geo.box_to_cells(geo.curvilinear(P), P.shape[:-1],
                                       {0: (-6.0, 0.0), 2: (None, 6.0)})
         cut = tuple(slice(*cells.get(a, (0, P.shape[a]))) for a in range(3))
         check("curvilinear remote: shipped in world coordinates",

@@ -38,8 +38,8 @@ from contextlib import contextmanager
 
 import numpy as np
 
-from vislang.formats.dataset_info import (GEOMETRY_KEY, decode_geometry,
-                                          encode_geometry, narrowed_geometry)
+from vislang.formats import geometry as geo
+from vislang.formats.geometry import GEOMETRY_KEY
 
 _MANIFEST = "catalog.json"
 _EXTENT_DIR = "extents"
@@ -394,7 +394,7 @@ class ExtentCatalog:
             if var == GEOMETRY_KEY:
                 # A cut's geometry is cut the way its arrays are: a uniform
                 # origin moves by start * spacing, listed points are sliced.
-                return encode_geometry(narrowed_geometry(decode_geometry(arr), slices))
+                return geo.encode(geo.narrowed(geo.decode(arr), slices))
             if arr.ndim == len(slices):
                 return arr[tuple(slices)]
         return None

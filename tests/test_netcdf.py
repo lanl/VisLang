@@ -25,6 +25,7 @@ from test_geometry import check, raises, read_grid, run, TMP
 from fakes_remote import EXECS, install_fake_remote, install_login_inspect
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import source, region, fields, save, subsample, threshold, timesteps
+from vislang.formats import geometry as geo
 from vislang.formats.adapters import NetCDFAdapter, HDF5Adapter, get_adapter
 from vislang.formats.inspect import inspect_file
 
@@ -91,8 +92,8 @@ def test():
           info.geometry is None, info.geometry)
     g = inspect_file(even).geometry
     check("inspect: even increasing axes state origin + spacing in lat, r, lon order",
-          g and g["kind"] == "uniform" and np.allclose(g["origin"], (-85.0, 3500.0, 0.0))
-          and np.allclose(g["spacing"], (10.0, 2800.0 / 19, 10.0)), g)
+          isinstance(g, geo.Uniform) and np.allclose(g.origin, (-85.0, 3500.0, 0.0))
+          and np.allclose(g.spacing, (10.0, 2800.0 / 19, 10.0)), g)
 
     print("== cut, saved, compared with the stored arrays ==")
     v = values()

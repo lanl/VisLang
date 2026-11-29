@@ -29,7 +29,7 @@ from test_sampled_price import ridge_points
 from fakes_remote import EXECS, MANIFESTS, install_fake_remote, install_login_inspect
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import source, region, fields, save, timesteps
-from vislang.formats.dataset_info import _structured_box_to_cells
+from vislang.formats import geometry as geo
 from vislang.remote.reduce import _executor_cmd, _stale_remote_hint
 
 SHAPE = (60, 40, 16)
@@ -97,7 +97,7 @@ def test():
                       shared and shared[0].startswith("grid positions: 2 piece(s)"),
                       res["steps"])
             for t in (1, 2, 3):
-                exact, _ = _structured_box_to_cells(P[t], SHAPE, {0: BOX["x"], 1: BOX["y"],
+                exact, _ = geo._listed_box_to_cells(P[t], SHAPE, {0: BOX["x"], 1: BOX["y"],
                                                                   2: BOX["z"]})
                 sl = tuple(slice(*exact.get(a, (0, n))) for a, n in enumerate(SHAPE))
                 arrays, pts, _ = read_grid(os.path.join(o, f"timestep#{t}.vts"))

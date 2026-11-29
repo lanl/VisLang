@@ -60,6 +60,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 
+from vislang.formats import geometry as geo
+
 FORMAT = "sieve-provenance/2"
 
 # Attribute / key / field-data name for the record, in every container.
@@ -539,9 +541,8 @@ def _vtk_kind(ext, grid, structured=False):
 
 def _save_lines(fmt, ext, in_filetype, grid, positions, geometry, series,
                 degraded):
-    listed = (grid and isinstance(geometry, dict)
-              and geometry.get("kind") == "structured"
-              and geometry.get("points") is not None)
+    listed = bool(grid) and isinstance(geometry, geo.Curvilinear)
+    placed = isinstance(geometry, geo.Uniform)
     if fmt == "vtk":
         desc = _vtk_kind(ext, grid, structured=listed or ext == ".vts")
         if series:
@@ -561,9 +562,9 @@ def _save_lines(fmt, ext, in_filetype, grid, positions, geometry, series,
             more.append("every column as point data")
             if listed:
                 more.append("each point at its own position from the source")
-            elif geometry and geometry.get("origin") is not None:
-                more.append(f"origin {_flow_text(geometry.get('origin'))}, "
-                            f"spacing {_flow_text(geometry.get('spacing'))}"
+            elif placed:
+                more.append(f"origin {_flow_text(geometry.origin)}, "
+                            f"spacing {_flow_text(geometry.spacing)}"
                             + _in_cells_text(geometry))
             else:
                 more.append("in index space (origin 0, spacing 1)")
@@ -573,18 +574,17 @@ def _save_lines(fmt, ext, in_filetype, grid, positions, geometry, series,
     elif fmt == "netcdf4":
         more.append("dimensions x, y, z in Sieve's index order" if grid
                     else 'one "particles" dimension')
-        if (grid and isinstance(geometry, dict) and geometry.get("kind") == "uniform"
-                and geometry.get("origin") is not None):
+        if grid and placed:
             more.append(f"coordinate variables x, y, z from origin "
-                        f"{_flow_text(geometry.get('origin'))}, spacing "
-                        f"{_flow_text(geometry.get('spacing'))}"
+                        f"{_flow_text(geometry.origin)}, spacing "
+                        f"{_flow_text(geometry.spacing)}"
                         + _in_cells_text(geometry))
     if fmt == "npz" and grid:
         if listed:
             more.append("each point's position kept beside the data (sieve_points)")
-        elif geometry and geometry.get("origin") is not None:
-            more.append(f"origin {_flow_text(geometry.get('origin'))}, "
-                        f"spacing {_flow_text(geometry.get('spacing'))}"
+        elif placed:
+            more.append(f"origin {_flow_text(geometry.origin)}, "
+                        f"spacing {_flow_text(geometry.spacing)}"
                         + _in_cells_text(geometry) + " kept beside "
                         f"the data (sieve_origin, sieve_spacing)")
     elif listed and fmt not in ("vtk", "npz"):
@@ -707,7 +707,7 @@ def _bounds_space(step, grid):
 
 def _in_cells_text(geometry):
     """The qualifier for a placement in source cells, not physical units."""
-    if geometry.get("space") == "cells":
+    if geo.in_cells(geometry):
         return (" in the source's cell indices (the source states no "
                 "geometry; no physical position is claimed)")
     return ""
@@ -1117,26 +1117,21 @@ def _assemble(per_step, out_path, fmt, degraded_from, series):
     else:
         out["fingerprint"] = {**_output_entry(last, grid),
                               "data_sha256": _data_hash(last)}
-        geom = getattr(last, "geometry", None)
-        if grid and isinstance(geom, dict):
-            if geom.get("kind") == "structured" and geom.get("points") is not None:
-                # The positions themselves are bulk data; the record names
-                # where they span, not every point.
-                import numpy as np
-                pts = np.asarray(geom["points"]).reshape(-1, 3)
-                out["geometry"] = {
-                    "points": "listed per point",
-                    "bounds": {ax: [float(pts[:, i].min()), float(pts[:, i].max())]
-                               for i, ax in enumerate("xyz")} if pts.size else {}}
-            else:
-                g = {k: geom.get(k) for k in ("origin", "spacing")
-                     if geom.get(k) is not None}
-                if g and geom.get("space") == "cells":
-                    # Not physical units: where the cut sits among its
-                    # source's cells (the source states no geometry).
-                    g["units"] = "source cells"
-                if g:
-                    out["geometry"] = g
+        geom = last.geometry
+        if grid and isinstance(geom, geo.Curvilinear):
+            # The positions themselves are bulk data; the record names where
+            # they span, not every point.
+            pts = geom.points.reshape(-1, 3)
+            out["geometry"] = {
+                "points": "listed per point",
+                "bounds": {ax: [float(pts[:, i].min()), float(pts[:, i].max())]
+                           for i, ax in enumerate("xyz")} if pts.size else {}}
+        elif grid and isinstance(geom, geo.Uniform):
+            out["geometry"] = {"origin": geom.origin, "spacing": geom.spacing}
+            if geom.in_cells:
+                # Not physical units: where the cut sits among its source's
+                # cells (the source states no geometry).
+                out["geometry"]["units"] = "source cells"
 
     libs = [_READER_LIB.get(src.get("filetype")), "numpy"]
     if comp:
@@ -1146,8 +1141,8 @@ def _assemble(per_step, out_path, fmt, degraded_from, series):
     explanation = explain(
         chain, input_columns=src.get("columns"), output_columns=list(data),
         in_filetype=src.get("filetype"), fmt=fmt, ext=ext, comp=comp,
-        modes=modes, grid=grid, positions=getattr(last, "positions", None),
-        geometry=getattr(last, "geometry", None), cast=cast, series=series,
+        modes=modes, grid=grid, positions=last.positions,
+        geometry=last.geometry, cast=cast, series=series,
         degraded=degraded_from, tag=tag,
         labels=[int(lab) for lab, _ in per_step if lab is not None])
 

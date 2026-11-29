@@ -25,8 +25,7 @@ from test_geometry import check, read_grid, run, TMP
 from test_region_tags import _install_fake_remote
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import source, region, fields, save, subsample, timesteps
-from vislang.formats.dataset_info import (_sampled_box_to_cells, _structured_box_to_cells,
-                                          sampled_geometry, world_box_to_cells)
+from vislang.formats import geometry as geo
 from vislang.runtime import provenance
 
 
@@ -76,11 +75,11 @@ def test_estimate():
             box = {i: (a[i], a[i] + w) for i, w in
                    enumerate(rng.uniform(0.05, 0.6, 3) * (hi - lo))}
             try:
-                exact, _ = _structured_box_to_cells(P, grid, box)
+                exact, _ = geo._listed_box_to_cells(P, grid, box)
             except ValueError:
                 continue                    # the box holds no point
             try:
-                est, _ = _sampled_box_to_cells(sample, steps, grid, box)
+                est, _ = geo._sampled_box_to_cells(sample, steps, grid, box)
             except ValueError:
                 declined += 1               # priced as the whole grid instead
                 continue
@@ -93,8 +92,8 @@ def test_estimate():
               f"{np.median(ratios):.2f}x, worst {max(ratios):.2f}x)",
               np.median(ratios) < 1.4, ratios)
     box = {0: (0, 20), 2: (None, 80)}
-    exact, _ = _structured_box_to_cells(P, grid, box)
-    got, _ = world_box_to_cells(sampled_geometry(P, (1, 1, 1)), grid, box)
+    exact, _ = geo._listed_box_to_cells(P, grid, box)
+    got, _ = geo.box_to_cells(geo.CurvilinearSample(P, (1, 1, 1)), grid, box)
     check("stride 1: the sample is the grid, so the block is exact", got == exact,
           (got, exact))
 
@@ -129,7 +128,7 @@ def test_remote_price():
         write_ridge(os.path.join(d, f"fire#{t}.vts"), shape, t)
     P = ridge_points(shape)
     box = dict(x=(-20.0, 30.0), y=(-10.0, 20.0), z=(None, 60.0))
-    exact, _ = _structured_box_to_cells(P, shape, {0: box["x"], 1: box["y"],
+    exact, _ = geo._listed_box_to_cells(P, shape, {0: box["x"], 1: box["y"],
                                                    2: box["z"]})
     cells = block_size(exact, shape)
     # Two float32 fields per file + float64 positions once (the terrain is the
@@ -167,7 +166,7 @@ def test_remote_price():
         check("after the overview: the cut itself is still exact",
               np.array_equal(pts, P[sl]))
         sample = P[::4, ::4, ::4]
-        priced, _ = _sampled_box_to_cells(sample, (4, 4, 4), shape,
+        priced, _ = geo._sampled_box_to_cells(sample, (4, 4, 4), shape,
                                           {0: box["x"], 1: box["y"], 2: box["z"]})
         rec = repr(provenance.record_for(os.path.join(TMP, "p_detail",
                                                       "timestep#2.vts")))

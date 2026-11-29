@@ -19,6 +19,7 @@ import glob
 import os
 from dataclasses import dataclass, field
 
+from vislang.formats import geometry as geo
 from vislang.formats.inspect import inspect_source, is_remote
 
 _VOL_BYTES_PER_VOXEL = 4          # k3d.volume input is float32 (my_render casts)
@@ -330,12 +331,12 @@ def _server_read(info, narrowing, vars_, *, modality, grid, selected, full, kept
     states. Not priced when the size is unknown (the note says so)."""
     mb, notes = _server_read_arrays(info, narrowing, vars_, modality=modality, grid=grid,
                                     selected=selected, full=full, kept=kept, caps=caps)
-    g = getattr(info, 'geometry', None) or {}
-    if mb is None or g.get('kind') != 'structured' or g.get('points') is not None \
+    g = info.geometry
+    if mb is None or not isinstance(g, (geo.CurvilinearUnread, geo.CurvilinearSample)) \
             or modality != 'volume' or not full:
         return mb, notes
-    if g.get('itemsize'):
-        return mb + full * 3 * int(g['itemsize']) / _MB, notes
+    if isinstance(g, geo.CurvilinearUnread) and g.itemsize:
+        return mb + full * 3 * int(g.itemsize) / _MB, notes
     notes.append("the grid positions this read brings are not priced (their size "
                  "is not stated in the file's metadata).")
     return mb, notes

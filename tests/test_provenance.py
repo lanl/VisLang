@@ -23,7 +23,8 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from vislang.runtime import provenance
-from vislang.formats.dataset_info import SourceInfo
+from vislang.formats import geometry as geo
+from vislang.formats.source_info import SourceInfo
 from vislang.dsl import reset_sinks
 from vislang.dsl.forms import (source, region, fields, save, subsample, threshold,
                                timesteps, coarsen)
@@ -356,7 +357,7 @@ def test_explain_golden():
     got = provenance.explain(
         grid_chain, input_columns=["rho", "n"], output_columns=["rho", "n"],
         in_filetype="HDF5", fmt="vtk", ext=".vti", comp={}, modes={}, grid=True,
-        geometry={"origin": [0.0, 0.0, 0.0], "spacing": [2.0, 4.0, 1.0]},
+        geometry=geo.Uniform((0.0, 0.0, 0.0), (2.0, 4.0, 1.0)),
         cast=["n"])
     check("explain_grid_per_axis",
           "keep every 2nd cell along x, every 4th cell along y" in got, got)

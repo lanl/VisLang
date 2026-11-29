@@ -20,8 +20,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from vislang.formats.dataset_info import (SourceInfo, uniform_geometry,
-                                          geometry_from_edges, narrowed_geometry)
+from vislang.formats.source_info import SourceInfo
+from vislang.formats import geometry as geo
 from vislang.interpreter.narrowing import AxisRange
 from vislang.formats.schema import EVERYTHING
 from vislang.interpreter.cut import Cut
@@ -71,33 +71,33 @@ def point_info(n=6, filetype="GenericIO"):
 # ---------------------------------------------------------------------------
 def test_geometry():
     check("uniform_geometry_builds",
-          uniform_geometry((1, 2, 3), (0.5, 0.5, 0.5))
-          == {"kind": "uniform", "origin": (1.0, 2.0, 3.0), "spacing": (0.5, 0.5, 0.5)})
+          geo.uniform((1, 2, 3), (0.5, 0.5, 0.5))
+          == geo.Uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)))
     check("uniform_geometry_rejects_short",
-          uniform_geometry((1, 2), (1, 1, 1)) is None)
+          geo.uniform((1, 2), (1, 1, 1)) is None)
     check("uniform_geometry_rejects_nonfinite",
-          uniform_geometry((1, 2, float("nan")), (1, 1, 1)) is None)
+          geo.uniform((1, 2, float("nan")), (1, 1, 1)) is None)
 
     # yt states a domain box + cell counts; spacing is (hi-lo)/n.
     check("geometry_from_edges",
-          geometry_from_edges([0, 0, 0], [10, 10, 10], [10, 5, 2])
-          == {"kind": "uniform", "origin": (0.0, 0.0, 0.0), "spacing": (1.0, 2.0, 5.0)})
+          geo.from_edges([0, 0, 0], [10, 10, 10], [10, 5, 2])
+          == geo.Uniform((0.0, 0.0, 0.0), (1.0, 2.0, 5.0)))
     check("geometry_from_edges_rejects_zero_dims",
-          geometry_from_edges([0, 0, 0], [1, 1, 1], [0, 1, 1]) is None)
+          geo.from_edges([0, 0, 0], [1, 1, 1], [0, 1, 1]) is None)
 
     # The crop/stride algebra: origin shifts by start*spacing, spacing scales by step.
-    g = uniform_geometry((0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
-    narrowed = narrowed_geometry(g, [AxisRange(100, 220, 2), AxisRange(40, 160, 1),
+    g = geo.uniform((0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+    narrowed = geo.narrowed(g, [AxisRange(100, 220, 2), AxisRange(40, 160, 1),
                                      AxisRange(None, None, 1)])
-    check("narrowed_origin_shifts", narrowed["origin"] == (200.0, 80.0, 0.0), narrowed)
-    check("narrowed_spacing_scales", narrowed["spacing"] == (4.0, 2.0, 2.0), narrowed)
+    check("narrowed_origin_shifts", narrowed.origin == (200.0, 80.0, 0.0), narrowed)
+    check("narrowed_spacing_scales", narrowed.spacing == (4.0, 2.0, 2.0), narrowed)
 
     check("narrowed_geometry_none_stays_none",
-          narrowed_geometry(None, [AxisRange(1, 2, 1)]) is None)
+          geo.narrowed(None, [AxisRange(1, 2, 1)]) is None)
     check("narrowed_geometry_no_ranges_unchanged",
-          narrowed_geometry(g, None) == g)
+          geo.narrowed(g, None) == g)
     check("narrowed_geometry_rank_mismatch_unchanged",
-          narrowed_geometry(g, [AxisRange(1, 2, 1)]) == g)
+          geo.narrowed(g, [AxisRange(1, 2, 1)]) == g)
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +162,7 @@ def test_roundtrip():
     import pyvista as pv
 
     shape = (3, 4, 5)
-    info = grid_info(shape, uniform_geometry((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)))
+    info = grid_info(shape, geo.uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)))
     out = save_mod.save_loaded(info, os.path.join(TMP, "grid.vti"))
     check("vti_written", out.endswith(".vti") and os.path.exists(out))
 
@@ -209,7 +209,7 @@ def test_roi_alignment():
     # A source grid with a real world position, narrowed the way a spec would:
     # region(x=(2,8)) + subsample(x=2).
     src = SourceInfo("src", "HDF5", ["rho"], grid=(10, 10, 10))
-    src.geometry = uniform_geometry((100.0, 200.0, 300.0), (2.0, 2.0, 2.0))
+    src.geometry = geo.uniform((100.0, 200.0, 300.0), (2.0, 2.0, 2.0))
     full = np.arange(1000, dtype=np.float32).reshape(10, 10, 10)
 
     class _Stub:
@@ -231,9 +231,9 @@ def test_roi_alignment():
         load_mod.get_adapter_for_info = real
 
     check("materialize_shifts_origin",
-          loaded.geometry["origin"] == (104.0, 200.0, 300.0), loaded.geometry)
+          loaded.geometry.origin == (104.0, 200.0, 300.0), loaded.geometry)
     check("materialize_scales_spacing",
-          loaded.geometry["spacing"] == (4.0, 2.0, 2.0), loaded.geometry)
+          loaded.geometry.spacing == (4.0, 2.0, 2.0), loaded.geometry)
 
     out = save_mod.save_loaded(loaded, os.path.join(TMP, "roi.vti"))
     back = pv.read(out)
@@ -342,8 +342,7 @@ def test_reader():
     check("read_filetype", info.filetype == "VTK", info.filetype)
     check("read_dimensions", info.grid == (3, 4, 5), info.grid)
     check("read_geometry",
-          info.geometry == {"kind": "uniform", "origin": (1.0, 2.0, 3.0),
-                            "spacing": (0.5, 0.5, 0.5)}, info.geometry)
+          info.geometry == geo.Uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)), info.geometry)
 
     # .vtkhdf is HDF5 underneath — it must not be claimed by HDF5Adapter, and a
     # plain HDF5 file must not be claimed by VTKAdapter.
@@ -452,7 +451,7 @@ def test_selective_read():
             == full.attributes)
     check("sel_header_inspect_equals_full", same,
           (meta.attributes, full.attributes, meta.geometry, full.geometry))
-    check("sel_positions_size_stated", meta.geometry.get("itemsize") == 8, meta.geometry)
+    check("sel_positions_size_stated", meta.geometry == geo.CurvilinearUnread(8), meta.geometry)
     check("sel_pushdown_appended",
           A.adapter_capabilities(meta)["column_pushdown"] is True)
     check("sel_no_pushdown_inline",
@@ -468,10 +467,10 @@ def test_selective_read():
                                                                        order="F"))
              for n in ("a", "c"))
     check("sel_values_equal_full_read", ok)
-    geo = ad.read_geometry(ap)
+    listed = ad.read_geometry(ap)
     check("sel_positions_from_same_read", A._VTK_LAST["mesh"] is kept)
     want = np.asarray(g.points).reshape(nz, ny, nx, 3).transpose(2, 1, 0, 3)
-    check("sel_positions_equal", np.array_equal(geo["points"], want))
+    check("sel_positions_equal", np.array_equal(listed.points, want))
     got["a"][:] = np.nan
     again = ad.read_part(ap, "a", EVERYTHING)
     check("sel_edit_does_not_reach_kept_read", not np.isnan(again).any())

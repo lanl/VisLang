@@ -59,9 +59,9 @@ import vislang.runtime.timing as timing        # per-phase seconds/bytes -> timi
 import vislang.runtime.provenance as provenance  # the derivation record -> the artifact
 from vislang.interpreter.approval import Approval
 from vislang.interpreter.cut import Cut
-from vislang.formats.dataset_info import (SourceInfo, GEOMETRY_KEY, decode_geometry,
-                                          encode_geometry, geometry_from_arrays,
-                                          geometry_from_descriptor)
+from vislang.formats import geometry as geo
+from vislang.formats.geometry import GEOMETRY_KEY
+from vislang.formats.source_info import SourceInfo
 from vislang.remote.catalog import ExtentCatalog, make_source_id, _grid_ranges_of
 from vislang.remote.download import (establish_connection, transfer, transfer_dir,
                          _parse_remote, remote_stat, remote_header_hash, run_remote,
@@ -539,7 +539,7 @@ def _geometry_in(*mappings):
     """The geometry held under GEOMETRY_KEY by the first mapping that has it."""
     for m in mappings:
         if GEOMETRY_KEY in m:
-            return decode_geometry(m[GEOMETRY_KEY])
+            return geo.decode(m[GEOMETRY_KEY])
     return None
 
 
@@ -990,7 +990,6 @@ def _derive(catalog, sid, want, key, schema, steps):
     dropped after it, as the reducer drops it; the result is stored under
     `key`, so asking again is an exact hit."""
     from vislang.interpreter.load import _apply_post_ops
-    from vislang.formats.dataset_info import coarsened_geometry
     from vislang.interpreter.narrowing import Coarsen
     if want is None or schema is None or not isinstance(key, dict):
         return None
@@ -1008,11 +1007,11 @@ def _derive(catalog, sid, want, key, schema, steps):
     _apply_post_ops(data, ops, tuple(schema.get("positions") or ()))
     out = {v: data[v] for v in want}
     if geom:
-        g = decode_geometry(arrays[GEOMETRY_KEY])
+        g = geo.decode(arrays[GEOMETRY_KEY])
         for op in ops:
             if isinstance(op, Coarsen):
-                g = coarsened_geometry(g, op.factors)
-        out[GEOMETRY_KEY] = encode_geometry(g)
+                g = geo.coarsened(g, op.factors)
+        out[GEOMETRY_KEY] = geo.encode(g)
     for var, arr in out.items():
         catalog.store(sid, var, key, arr)
     done = ", ".join(" ".join(str(x) for x in f[:2] if x is not None)
@@ -1210,7 +1209,7 @@ def remote_reduce(src, middle, approval=None):
         for var, arr in fetched.items():
             catalog.store(sid, var, key, arr)
         if _wants_geometry(schema):
-            fetched_geom = encode_geometry(geometry_from_arrays(pulled))
+            fetched_geom = geo.encode(geo.from_arrays(pulled))
             catalog.store(sid, GEOMETRY_KEY, key, fetched_geom)
             have = {**have, GEOMETRY_KEY: fetched_geom}
     else:
@@ -1336,7 +1335,7 @@ def _parse_meta(stdout_text):
 # (bulk data), so this side cannot say which cells it selects; it used to be
 # priced as the whole grid. An overview of the same file has usually cached
 # those positions at a stride: interpolated, they size the block the box
-# selects (dataset_info._sampled_box_to_cells), so the price follows the box.
+# selects (geometry._sampled_box_to_cells), so the price follows the box.
 # The cut itself is still placed exactly, where the file is read.
 
 def _cached_sample(catalog, sid, grid):
@@ -1362,17 +1361,17 @@ def _cached_sample(catalog, sid, grid):
     if best is None:
         return None
     arr = catalog.read_extent(best[0])
-    geometry = decode_geometry(arr) if arr is not None else None
-    if not geometry or geometry.get("points") is None:
+    geometry = geo.decode(arr) if arr is not None else None
+    if not isinstance(geometry, geo.Curvilinear):
         return None
-    return geometry["points"], tuple(best[1])
+    return geometry.points, tuple(best[1])
 
 
 def _unplaced_box(info, prefix):
     """True when `prefix` holds a world box this side cannot place: a region
     on a curvilinear grid whose points are not read here."""
-    g = getattr(info, "geometry", None) if info is not None else None
-    return bool(g) and g.get("kind") == "structured" and g.get("points") is None \
+    g = info.geometry if info is not None else None
+    return isinstance(g, (geo.CurvilinearUnread, geo.CurvilinearSample)) \
         and any(n.kind == "region" and n.coords != "index" for n in prefix)
 
 
@@ -1383,7 +1382,6 @@ def _sized_on_sample(info, prefix, label, catalog, sid):
     box) share positions, which cross once.
     None when no cached points span the grid or the box cannot be placed on
     them; the box is then priced as the whole grid."""
-    from vislang.formats.dataset_info import sampled_geometry
     from vislang.interpreter.coords import resolve_regions
     from vislang.interpreter.planner import _lower
     grid = tuple(int(v) for v in (info.grid or ()))
@@ -1393,7 +1391,7 @@ def _sized_on_sample(info, prefix, label, catalog, sid):
     if sample is None:
         return None
     priced = copy.copy(info)
-    priced.geometry = sampled_geometry(*sample)
+    priced.geometry = geo.CurvilinearSample(np.asarray(sample[0]), tuple(int(s) for s in sample[1]))
     try:
         with provenance.paused():
             placed = resolve_regions(priced, prefix, None, label=label)
@@ -1411,12 +1409,12 @@ def _points_mb(info, narrowing, dtype=None):
     file's metadata states, else float32. Zero for a grid placed by origin +
     spacing."""
     from vislang.interpreter.estimate import _selected_grid_cells, _MB
-    g = getattr(info, "geometry", None)
+    g = info.geometry
     grid = info.grid
-    if not g or g.get("kind") != "structured" or not grid:
+    if not isinstance(g, geo.CURVILINEAR) or not grid:
         return 0.0
-    itemsize = (np.dtype(dtype).itemsize if dtype is not None
-                else int(g.get("itemsize") or 4))
+    stated = g.itemsize if isinstance(g, geo.CurvilinearUnread) else None
+    itemsize = np.dtype(dtype).itemsize if dtype is not None else int(stated or 4)
     return _selected_grid_cells(narrowing, tuple(grid)) * 3 * itemsize / _MB
 
 
@@ -1797,7 +1795,7 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
         if geom is None:
             geom = fetched.get((label, t, GEOMETRY_KEY))
         loaded = _remote_cut(f"{src.uri}#{label}", schema, project, data,
-                             None if geom is None else decode_geometry(geom))
+                             None if geom is None else geo.decode(geom))
         for c in compresses:                            # compress is a LOCAL suffix (lossy; keep extents raw)
             loaded = _compress(loaded, list(c.variables), c.error_bound, c.mode)
         per_tag[t].append((label, loaded))
