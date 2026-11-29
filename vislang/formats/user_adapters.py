@@ -22,7 +22,8 @@ import re
 import shutil
 import sys
 
-from vislang.formats.adapters import FormatAdapter
+from vislang.formats.adapters import (BUILTIN_BY_NAME, REGISTRY, FormatAdapter, generated_readers,
+                                      get_adapter)
 from vislang.runtime.paths import user_adapters_dir
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -101,8 +102,7 @@ def check_module(path, modname=None):
 def _reserved_names():
     """Names a user adapter may not take: the built-ins'. A SourceInfo is routed
     back to its reader by name, so a clash would send reads to the wrong one."""
-    from vislang.formats.adapters import _BY_NAME
-    return set(_BY_NAME)
+    return set(BUILTIN_BY_NAME)
 
 
 def _load(folder):
@@ -224,19 +224,16 @@ def new(name, base="basic", folder="."):
 def _origin(adapter):
     if is_user_adapter(adapter):
         return "yours"
-    from vislang.formats.adapters import _BY_NAME
     cls = adapter if isinstance(adapter, type) else type(adapter)
-    return "built-in" if cls in _BY_NAME.values() else "model-written"
+    return "built-in" if cls in BUILTIN_BY_NAME.values() else "model-written"
 
 
 def which(path):
     """Every reader in the order Sieve asks, with its answer for `path`:
     [(name, origin, answer)] where answer is "claims", "no" or "error: …".
     The first "claims" is the reader Sieve uses."""
-    from vislang.formats import adapters as A
-    A._ensure_generated_loaded()
     rows = []
-    for adapter in [*installed(), *A.REGISTRY, *A._GENERATED]:
+    for adapter in [*installed(), *REGISTRY, *generated_readers()]:
         try:
             answer = "claims" if adapter.can_handle(path) else "no"
         except Exception as e:
@@ -272,7 +269,6 @@ def test(path):
     the same values as a wider read cut down afterwards.
     Returns (name, origin, [(ok, message)])."""
     import numpy as np
-    from vislang.formats.adapters import get_adapter
     from vislang.formats.inspect import as_schema
     adapter = get_adapter(path)
     name, origin, steps = adapter.name, _origin(adapter), []
@@ -288,13 +284,12 @@ def test(path):
     steps.append((True, f"inspect: {len(schema.variables)} variable(s) "
                         f"{schema.names[:6]}, {shape}"))
 
-    var = schema.variables[0]
     small, stops = _corner(schema, 4)
     if small is None:
         steps.append((True, "read check skipped: not a 3-D grid or a point set"))
         return name, origin, steps
     wide, _ = _corner(schema, 8)
-    var, loc = var.name, var.where
+    var, loc = schema.variables[0].name, schema.variables[0].where
     try:
         a = np.asarray(adapter.read_part(path, loc, small))
         b = np.asarray(adapter.read_part(path, loc, wide))

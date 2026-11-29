@@ -37,7 +37,7 @@ import types
 
 import numpy as np
 
-from vislang.formats.adapters import FormatAdapter, register_generated_adapter
+from vislang.formats.adapters import FormatAdapter, generated_readers, register_generated_adapter
 from vislang.formats.schema import Schema, Variable
 
 HEADER_BYTES = 1024
@@ -173,7 +173,7 @@ def gather_adapter_evidence(filepath):
 # ---------------------------------------------------------------------------
 # Module handling: strip fences, exec, cache path, register
 # ---------------------------------------------------------------------------
-def _strip_fences(code):
+def strip_fences(code):
     code = code.strip()
     if code.startswith("```"):
         lines = code.splitlines()[1:]
@@ -199,8 +199,6 @@ def _cache_path_for(filepath):
 
 
 def _wrap_and_register(mod, fallback_ext=None):
-    import vislang.formats.adapters as _adapters
-
     filetype = getattr(mod, "FILETYPE", None) or "LLMGenerated"
     exts = list(getattr(mod, "EXTENSIONS", []) or [])
     # The extension that actually produced this adapter is canonical — always
@@ -211,7 +209,7 @@ def _wrap_and_register(mod, fallback_ext=None):
     # Unique registry name: two formats claiming the same FILETYPE must not
     # silently shadow each other (SourceInfo.filetype routes reads back to it).
     name = f"{filetype} (LLM)"
-    if name in _adapters._GENERATED_BY_NAME and fallback_ext:
+    if name in {a.name for a in generated_readers()} and fallback_ext:
         name = f"{filetype}{fallback_ext} (LLM)"
 
     adapter = GeneratedModuleAdapter(name, mod, exts)
@@ -256,7 +254,7 @@ def conform_and_freeze(filepath, module_code):
     failure, so the caller can hand the violation back to the model for a fix —
     nothing is frozen unless it passed against the real file.
     """
-    code = _strip_fences(module_code)
+    code = strip_fences(module_code)
     mod = _exec_module(code, "vislang_gen_candidate")
 
     # Conformance against the real file (the trust step).

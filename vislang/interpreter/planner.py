@@ -41,13 +41,12 @@ materialize after the read.
 """
 
 import os
-import re
 
 import vislang.runtime.timing as timing        # per-phase seconds/bytes -> timings.jsonl
 import vislang.runtime.provenance as provenance  # the derivation record -> the artifact
 from vislang.dsl.nodes import SourceNode, RegionNode, upstream_of, select_timesteps
 from vislang.interpreter.approval import Approval
-from vislang.formats.inspect import inspect_file
+from vislang.formats.inspect import inspect_file, is_remote
 from vislang.interpreter.load import materialize, materialize_boxes
 from vislang.interpreter.compress import compress as _compress
 from vislang.output.render import render as _render
@@ -56,7 +55,6 @@ from vislang.interpreter.narrowing import (Narrowing, AxisRange, Predicate, BBox
                        RowMask, RowSample, VoxelMask, Coarsen,
                        sample_rows, validate_narrowing)
 
-_REMOTE = re.compile(r"^[a-z][a-z0-9+.-]*://|^[^/\s]+@[^/\s]+:")   # scheme:// or user@host:
 _AXIS_INDEX = {"x": 0, "y": 1, "z": 2}
 
 
@@ -413,7 +411,7 @@ def plan_pipeline(terminal, dry_run=False, confirm=False):
         # local one — we detect it locally with an os.path check, or remotely with a
         # metadata-only `stat` over ssh (planner._plan_remote_folder next to the
         # data, mirroring _plan_folder).
-        remote_src = bool(_REMOTE.match(src.uri))
+        remote_src = is_remote(src.uri)
         if remote_src and not dry_run and sink is not None:
             # The folder probe below reads "unreachable" as "a single file";
             # with no session that would surface as a misleading error (e.g.

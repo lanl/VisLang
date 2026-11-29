@@ -15,7 +15,7 @@ class VTKAdapter(FormatAdapter):
 
     Scope is the models that map onto a modality the interpreter already has:
     ImageData / RectilinearGrid / StructuredGrid are IJK-addressable and present
-    as a grid; PolyData and other point sets present as particles. An
+    as a grid; PolyData and other point sets present as rows. An
     UnstructuredGrid is refused rather than flattened — narrowing it correctly
     means preserving or rebuilding cell connectivity, which `region`/`subsample`
     have no way to express today, and silently dropping the cells would hand
@@ -296,7 +296,7 @@ class VTKAdapter(FormatAdapter):
                 for var, loc in locations.items()}
 
     def read_geometry(self, filepath):
-        """Every grid point's position, uncut, as a structured geometry (or None
+        """Every grid point's position, uncut, as a Curvilinear geometry (or None
         for a mesh that is not a listed-point grid). load.materialize cuts it
         with the same index ranges as the data, so the two stay aligned. The
         positions come with any read of the file, so the arrays' read serves."""

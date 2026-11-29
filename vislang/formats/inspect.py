@@ -29,7 +29,7 @@ from vislang.formats.source_info import SourceInfo
 from vislang.formats.schema import Schema
 from vislang.formats.adapters import get_adapter, UnsupportedFormatError, NeedsAdapterError
 
-# scheme:// or user@host:  — matches planner._REMOTE.
+# scheme:// or user@host:
 _REMOTE = re.compile(r"^[a-z][a-z0-9+.-]*://|^[^/\s]+@[^/\s]+:")
 
 

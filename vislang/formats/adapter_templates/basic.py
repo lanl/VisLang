@@ -25,7 +25,8 @@ class MyFormatAdapter(FormatAdapter):
         # point set.
         return Schema(variables=(Variable("density"),), grid=(64, 64, 64))
 
-    def read(self, path, variable):
-        # FILL IN: return one variable as a full numpy array.
+    def read(self, path, location):
+        # FILL IN: return one variable as a full numpy array. `location` is the
+        # variable's name, or the `location` you gave its Variable in inspect.
         # Sieve cuts it down to the region and stride the spec asks for.
         raise NotImplementedError

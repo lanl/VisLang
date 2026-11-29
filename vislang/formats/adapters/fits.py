@@ -74,7 +74,7 @@ class AstropyAdapter(FormatAdapter):
                 # The location is (HDU index, column or None for an image).
                 variables.append(Variable(var, itemsize, location=(idx, col)))
 
-            # If all table columns share a length, treat rows like particles
+            # Table columns that all share a length are the file's rows
             table_lengths = {hdul[idx].header.get('NAXIS2', 0)
                              for (idx, col) in fmap.values() if col is not None}
             if len(table_lengths) == 1:

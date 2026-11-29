@@ -18,7 +18,7 @@ class NpzAdapter(FormatAdapter):
     the archive holds is decided from those shapes:
 
       every data array >= 2-D with one shared shape  -> a grid of that shape
-      every data array 1-D with one shared length    -> particles (rows)
+      every data array 1-D with one shared length    -> rows
       anything else                                  -> listed, no dimension
 
     In the last case region/subsample refuse, as they do for any source whose

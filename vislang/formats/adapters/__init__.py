@@ -43,7 +43,7 @@ from vislang.formats.adapters.yt import YTAdapter
 REGISTRY = [YTAdapter, VTKAdapter, HDF5Adapter, NetCDFAdapter, AstropyAdapter,
             GenericIOAdapter, NpzAdapter, RawAdapter]
 
-_BY_NAME = {a.name: a for a in REGISTRY}
+BUILTIN_BY_NAME = {a.name: a for a in REGISTRY}
 
 # Tier-1 adapters learned at runtime (LLM-generated, then frozen). These are
 # instances, keyed by the format name they report.
@@ -58,6 +58,12 @@ def register_generated_adapter(adapter):
     if adapter.name not in _GENERATED_BY_NAME:
         _GENERATED.append(adapter)
         _GENERATED_BY_NAME[adapter.name] = adapter
+
+
+def generated_readers():
+    """The frozen model-written readers, in the order they are asked."""
+    _ensure_generated_loaded()
+    return list(_GENERATED)
 
 
 def _llm_module():
@@ -155,7 +161,7 @@ def get_adapter(filepath, skip_user=False):
 def _adapter_for_name(name):
     """The adapter (class or generated instance) whose name a SourceInfo
     carries as its filetype, or None."""
-    adapter = _BY_NAME.get(name)
+    adapter = BUILTIN_BY_NAME.get(name)
     if adapter is not None:
         return adapter
     for adapter_cls in _user_adapters():

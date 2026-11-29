@@ -87,7 +87,7 @@ class HDF5Adapter(FormatAdapter):
             attributes[f"{var}_shape"] = shape
 
         # Modality from the dataset shapes (no bulk read):
-        #  - all 1-D of one length -> particles;
+        #  - all 1-D of one length -> rows (a point set or table);
         #  - N-D (>=3) datasets sharing one shape -> a grid of that shape.
         # This keeps the generic listing usable for region/subsample even with
         # no LLM binding (e.g. the remote reducer on a cache miss).

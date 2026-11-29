@@ -589,14 +589,14 @@ def do_submit_binding(filepath, binding_json):
     success. `binding_json` is the binding as a JSON string. Returns the accepted
     schema or the rejection reason."""
     from vislang.formats.schema_binding import verify_and_freeze_binding
-    schema = None
+    tree = None
     if is_remote(filepath):
-        schema = remote_schema_tree(filepath)   # shipped tree; no data moved
-        if schema is None:
+        tree = remote_schema_tree(filepath)     # shipped tree; no data moved
+        if tree is None:
             return ("BINDING error: could not fetch the remote schema (needs ssh "
                     "key auth). Inspect the file first, or bind a local copy.")
     try:
-        info = verify_and_freeze_binding(filepath, binding_json, schema=schema)
+        info = verify_and_freeze_binding(filepath, binding_json, tree=tree)
     except Exception as e:
         return (f"BINDING REJECTED: {type(e).__name__}: {e}\n\n"
                 f"Fix the binding and submit it again.")

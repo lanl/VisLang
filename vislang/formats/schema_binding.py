@@ -8,7 +8,7 @@ is verifiable without executing any generated code:
 
     1. h5py deterministically extracts the schema tree (paths, shapes, dtypes,
        attribute keys/values) — small text, no bulk data.
-    2. Fingerprint the schema (structure, not sizes) -> a signature.
+    2. Fingerprint the schema tree (structure, not sizes) -> a signature.
     3. Seen the signature -> reuse the frozen, verified binding (no model).
        Fresh -> the MCP `inspect` tool offers the schema tree to the SESSION
        model, which proposes a binding SPEC (declarative data, never code).
@@ -27,6 +27,7 @@ import json
 import hashlib
 
 from vislang.formats.source_info import SourceInfo
+from vislang.formats.llm_adapter import strip_fences
 from vislang.formats.schema import Schema, Variable
 
 def _bindings_dir():
@@ -104,35 +105,35 @@ def extract_schema(filepath):
 # ---------------------------------------------------------------------------
 # Signature (single hash over a canonical, size-normalized schema)
 # ---------------------------------------------------------------------------
-def canonical_schema(schema):
+def canonical_schema(tree):
     """Structure-only view used for the signature: dataset paths + dtype + ndim
     + TRAILING shape dims (the leading count axis is dropped, so different N
     hash the same), plus sorted group attribute keys."""
     items = []
-    for path in sorted(schema["datasets"]):
-        d = schema["datasets"][path]
+    for path in sorted(tree["datasets"]):
+        d = tree["datasets"][path]
         trailing = list(d["shape"][1:])  # drop leading count axis (data, not layout)
         items.append([path, d["dtype"], d["ndim"], trailing])
-    attrs = {g: sorted(keys) for g, keys in sorted(schema["group_attrs"].items())}
+    attrs = {g: sorted(keys) for g, keys in sorted(tree["group_attrs"].items())}
     return {"datasets": items, "group_attrs": attrs}
 
 
-def schema_signature(schema):
-    blob = json.dumps(canonical_schema(schema), sort_keys=True, default=str)
+def schema_signature(tree):
+    blob = json.dumps(canonical_schema(tree), sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
 # Verification (the oracle — deterministic, never LLM-generated)
 # ---------------------------------------------------------------------------
-def verify_binding(binding, schema):
+def verify_binding(binding, tree):
     """Check every claim in a binding against the file's own metadata.
     Raises ValueError on the first violation; returns True if sound."""
     if not isinstance(binding, dict):
         raise ValueError("binding must be an object")
 
-    datasets = schema["datasets"]
-    group_attrs = schema.get("group_attrs", {})
+    datasets = tree["datasets"]
+    group_attrs = tree.get("group_attrs", {})
 
     dims = binding.get("dimensions", {})
     if not isinstance(dims, dict):
@@ -205,11 +206,11 @@ def verify_binding(binding, schema):
 # ---------------------------------------------------------------------------
 # Build a Schema from a verified binding
 # ---------------------------------------------------------------------------
-def build_schema(schema, binding):
+def build_schema(tree, binding):
     """The Schema a verified `binding` gives the HDF5 file whose tree is
-    `schema`. Reads nothing: the tree holds every shape and dtype."""
+    `tree`. Reads nothing: the tree holds every shape and dtype."""
     import numpy as np
-    datasets = schema["datasets"]
+    datasets = tree["datasets"]
 
     # A binding names its row dimension `particles`; any other dimension it
     # declares is reported as an attribute, since nothing narrows by it.
@@ -229,7 +230,7 @@ def build_schema(schema, binding):
                    and len(datasets[v["source"]]["shape"]) >= 3}
     grid = grid_shapes.pop() if len(grid_shapes) == 1 else None
 
-    attr_values = schema.get("group_attr_values", {})
+    attr_values = tree.get("group_attr_values", {})
     for g in binding.get("attributes_from", []):
         attributes.update(attr_values.get(g, {}))
 
@@ -268,11 +269,11 @@ def load_cached_binding(sig):
         return None
 
 
-def save_cached_binding(sig, schema, binding):
+def save_cached_binding(sig, tree, binding):
     os.makedirs(_bindings_dir(), exist_ok=True)
     with open(_cache_path(sig), "w") as f:
         json.dump({"signature": sig,
-                   "canonical_schema": canonical_schema(schema),
+                   "canonical_schema": canonical_schema(tree),
                    "binding": binding}, f, indent=2, default=str)
 
 
@@ -281,23 +282,13 @@ def save_cached_binding(sig, schema, binding):
 # ---------------------------------------------------------------------------
 
 
-def _strip_fences(text):
-    text = text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines)
-    return text
-
-
-def format_schema(schema):
+def format_schema(tree):
     """Compact text of the schema tree (dataset paths/shapes/dtypes + group
     attribute values) shown to the session model so it can propose a binding."""
     return json.dumps({
         "datasets": {p: {"shape": d["shape"], "dtype": d["dtype"]}
-                     for p, d in schema["datasets"].items()},
-        "group_attributes": schema.get("group_attr_values", schema.get("group_attrs", {})),
+                     for p, d in tree["datasets"].items()},
+        "group_attributes": tree.get("group_attr_values", tree.get("group_attrs", {})),
     }, indent=2, default=str)
 
 
@@ -317,28 +308,29 @@ def has_cached_binding(filepath):
     return load_cached_binding(sig) is not None
 
 
-def verify_and_freeze_binding(filepath, binding, schema=None):
+def verify_and_freeze_binding(filepath, binding, tree=None):
     """The `submit_binding` trust step: verify a session-model-proposed binding
-    against the file's OWN schema (the deterministic oracle), freeze it keyed by
-    the schema signature, and return the enriched SourceInfo. `binding` may be a
-    dict or a JSON string (fenced or bare). Raises ValueError on any violation —
+    against the file's OWN schema tree (the deterministic oracle), freeze it
+    keyed by the tree's signature, and return the enriched SourceInfo.
+    `binding` may be a dict or a JSON string (fenced or bare). Raises
+    ValueError on any violation —
     nothing is frozen — so the model can fix the binding and resubmit.
 
-    `schema` may be supplied pre-extracted (the shipped schema tree of a REMOTE
+    `tree` may be supplied pre-extracted (the shipped schema tree of a REMOTE
     file); when None it is read locally via extract_schema(filepath). Bindings are
-    keyed by a structure-only signature, so one frozen from a remote file's schema
-    serves any local/remote file of the same schema. build_schema never reads
+    keyed by a structure-only signature, so one frozen from a remote file's tree
+    serves any local/remote file of the same structure. build_schema never reads
     the file, so a remote `filepath` is fine here."""
     if isinstance(binding, str):
         try:
-            binding = json.loads(_strip_fences(binding))
+            binding = json.loads(strip_fences(binding))
         except json.JSONDecodeError as e:
             raise ValueError(f"binding is not valid JSON: {e}")
-    if schema is None:
-        schema = extract_schema(filepath)
-    verify_binding(binding, schema)                     # oracle: raises on violation
-    save_cached_binding(schema_signature(schema), schema, binding)
-    return SourceInfo.from_schema(filepath, "HDF5", build_schema(schema, binding))
+    if tree is None:
+        tree = extract_schema(filepath)
+    verify_binding(binding, tree)                       # oracle: raises on violation
+    save_cached_binding(schema_signature(tree), tree, binding)
+    return SourceInfo.from_schema(filepath, "HDF5", build_schema(tree, binding))
 
 
 # ---------------------------------------------------------------------------
@@ -353,11 +345,11 @@ def bind_hdf5(filepath):
     deterministic oracle verifies. Behavior here is always
     frozen-or-None — no model is ever called — so both the local planner and the
     remote reducer stay deterministic and name-consistent."""
-    schema = extract_schema(filepath)
-    binding = load_cached_binding(schema_signature(schema))
+    tree = extract_schema(filepath)
+    binding = load_cached_binding(schema_signature(tree))
     if binding is None:
         return None
     # Re-verify even a cached binding against THIS file's schema (guards against
     # signature collisions or schema drift). Cheap and deterministic.
-    verify_binding(binding, schema)
-    return build_schema(schema, binding)
+    verify_binding(binding, tree)
+    return build_schema(tree, binding)
