@@ -1,24 +1,13 @@
-"""Materialize a dataset under a Narrowing, into a Cut.
+"""Reading a source under a Narrowing, into a Cut.
 
-Two entry points share one read core:
-  - `materialize(info, narrowing)` — the interpreter's path. Reads under a
-    planner-built Narrowing: the structural cuts (projection, grid crop+stride,
-    particle subsample) are pushed into the read; the computed cuts arrive as
-    `narrowing.post_ops` and are applied AFTER the read in the exact order the
-    spec wrote them (RowMask / RowSample / VoxelMask / Coarsen). A coarsen that
-    only masks precede, over a read larger than VISLANG_SLAB_MB, is read and
-    reduced slab by slab (_read_coarsened), so the region never sits in memory
-    whole.
-  - `materialize_boxes(info, narrowings)` — several boxes of ONE file (named
-    boxes). Where the format would read the whole file per box anyway (point
-    data, whose box is a post-read mask; a grid reader without strided reads),
-    the file is read once and every box is cut from that one read. Each result
-    equals `materialize(info, narrowing)` for its own narrowing.
+    materialize(info, narrowing)          one Cut
+    materialize_boxes(info, narrowings)   one Cut per box of the same file
 
-The read-set is `project` (the output variables) plus whatever the post-read
-ops need (threshold vars, bbox position vars) — mask-only extras are read, used,
-then dropped (positions are kept: render needs them). The per-format work lives
-in adapters.py; this module copies metadata and routes to the adapter.
+Each reads `project` (the output variables) plus whatever the post-read ops
+test; a variable read only to be tested is dropped after (a point set's
+coordinates are kept: render needs them). The reader is asked only for the
+part the narrowing's ReadRequest names; the post-read ops then run in the
+order the spec wrote them, and the source's geometry is cut to match.
 """
 
 import copy
@@ -26,26 +15,167 @@ import os
 
 import numpy as np
 
-from vislang.formats.adapters import (get_adapter_for_info, _resolve_variables,
-                                     adapter_capabilities)
 from vislang.formats import geometry as geo
+from vislang.formats.adapters import adapter_capabilities, get_adapter_for_info
 from vislang.formats.schema import ReadRequest
 from vislang.interpreter.cut import Cut
-from vislang.interpreter.narrowing import (AxisRange, row_mask_from,
-                       voxel_mask_from, post_op_read_vars, sampling_rng, block_reduce,
-                       RowMask, RowSample, VoxelMask, Coarsen)
+from vislang.interpreter.narrowing import (AxisRange, Coarsen, VoxelMask, apply_post_ops,
+                                           post_op_read_vars)
 
 
-def materialize(dataset_info, narrowing):
-    """The Cut that `narrowing` takes from the source `dataset_info` describes."""
-    variables, extra = _read_set(dataset_info, narrowing)
-    streamed = _read_coarsened(dataset_info, variables + extra, narrowing)
-    if streamed is None:
-        data, done = _read(dataset_info, variables + extra, narrowing.read_request()), 0
+def materialize(info, narrowing):
+    """The Cut `narrowing` takes from the source `info` describes."""
+    variables, extra = _read_set(info, narrowing)
+    in_slabs = _read_in_slabs(info, variables + extra, narrowing)
+    if in_slabs is None:
+        data, done = _read(info, variables + extra, narrowing.read_request()), 0
     else:
-        data, done = streamed
-    return _settle(dataset_info, data, _source_geometry(dataset_info), narrowing,
-                   variables, extra, done=done)
+        data, done = in_slabs
+    return _settle(info, data, source_geometry(info), narrowing, variables, extra, done)
+
+
+def materialize_boxes(info, narrowings):
+    """[materialize(info, n) for n in narrowings], reading the file once when
+    `shares_read` says each box's read would be the whole file anyway.
+
+    The shared read carries what the boxes have in common — the row subsample,
+    which the planner draws once per file for every box — over every variable
+    any box needs. Each box then takes its own grid crop (a copy, so one box's
+    NaN mask cannot reach another) and runs its own post-read ops."""
+    narrowings = list(narrowings)
+    if len(narrowings) < 2 or not shares_read(info) or not _same_rows(narrowings):
+        return [materialize(info, n) for n in narrowings]
+    read_sets = [_read_set(info, n) for n in narrowings]
+    every_var = list(dict.fromkeys(v for variables, extra in read_sets
+                                   for v in variables + extra))
+    first = narrowings[0]
+    whole = _read(info, every_var, ReadRequest(rows=first.rows, row_count=first.row_count))
+    geometry = source_geometry(info)
+    cuts = []
+    for narrowing, (variables, extra) in zip(narrowings, read_sets):
+        box = narrowing.read_request().box
+        data = {v: np.array(whole[v][box]) if whole[v].ndim == 3 else whole[v]
+                for v in variables + extra}
+        cuts.append(_settle(info, data, geometry, narrowing, variables, extra))
+    return cuts
+
+
+def shares_read(info):
+    """True when several boxes of this file are best cut from ONE read: point
+    data (a box is a post-read mask over rows the read returns whole) and grids
+    whose reader has no strided read (it reads the whole array per box anyway).
+    A strided grid reader keeps one hyperslab read per box — smaller than the
+    whole file, and never larger than the boxes asked for."""
+    if info.positions or info.rows is not None:
+        return True
+    return not adapter_capabilities(info)['strided_read']
+
+
+def _same_rows(narrowings):
+    """True when every narrowing keeps the same rows, so one read serves all."""
+    first = narrowings[0].rows
+    for n in narrowings[1:]:
+        if (n.rows is None) != (first is None):
+            return False
+        if isinstance(n.rows, slice) or isinstance(first, slice):
+            if n.rows != first:
+                return False
+        elif n.rows is not None and not np.array_equal(n.rows, first):
+            return False
+    return True
+
+
+def source_geometry(info):
+    """The source's geometry, uncut, with a curvilinear grid's points read in.
+
+    Inspect only marks those points (they are bulk data); here the reader reads
+    them whole, and _settle cuts them with the same ranges as the arrays, so
+    data and positions stay aligned. A reader that cannot read them leaves the
+    grid in index space — the honest answer, never an invented one."""
+    geometry = info.geometry
+    if geometry is None:
+        # A grid that states no geometry is placed in its own cell indices, so
+        # a cut is written where it sits among the source's cells (marked as
+        # cells: no physical position is claimed). Only for a grid read here —
+        # a stand-in for a remote source keeps what the remote returned.
+        if info.grid is not None and not info.positions and info.geometry_known:
+            return geo.cell_placement(len(info.grid))
+        return None
+    if not isinstance(geometry, geo.CurvilinearUnread):
+        return geometry
+    read_points = getattr(get_adapter_for_info(info), 'read_geometry', None)
+    return read_points(info.filepath) if read_points is not None else None
+
+
+def _read_set(info, narrowing):
+    """(output variables, variables read only for a post-read op to test)."""
+    if narrowing.project is None:
+        variables = list(info.variables)
+    else:
+        variables = list(narrowing.project)
+        unknown = set(variables) - set(info.variables)
+        if unknown:
+            raise ValueError(f"Variables not found in file: {unknown}")
+    tested = post_op_read_vars(narrowing.post_ops, info.positions or ())
+    extra = sorted(tested - set(variables))
+    missing = [v for v in extra if v not in info.variables]
+    if missing:
+        raise ValueError(f"threshold/region needs variable(s) {missing} "
+                         f"not present in this dataset")
+    return variables, extra
+
+
+def _read(info, names, request):
+    """{name: array}: the part of each variable `request` names, read through
+    the source's reader."""
+    reader = get_adapter_for_info(info)
+    locations = {name: info.locations.get(name, name) for name in names}
+    parts = reader.read_parts(info.filepath, locations, request)
+    return {name: np.asarray(arr) for name, arr in parts.items()}
+
+
+def _read_in_slabs(info, names, narrowing):
+    """({name: array}, how many post-read ops it already ran), or None to read
+    whole.
+
+    A large coarsen is read and reduced a slab at a time, so the region never
+    sits in memory whole. That works when every post-read op before the first
+    Coarsen is a VoxelMask (each cell masked on its own), and when the reader
+    cuts a box from the file (else every slab would read the whole file). The
+    slab runs along the reader's slowest axis, a whole number of blocks thick.
+    Reads under VISLANG_SLAB_MB take the plain path; the result is the same."""
+    ops = narrowing.post_ops
+    first = next((i for i, op in enumerate(ops) if isinstance(op, Coarsen)), None)
+    if first is None or info.grid is None or len(info.grid) != 3:
+        return None
+    if not all(isinstance(op, VoxelMask) for op in ops[:first]):
+        return None
+    if not adapter_capabilities(info)['strided_read']:
+        return None
+    ranges = narrowing.grid_ranges or [AxisRange()] * 3
+    bounds = [(r.start or 0, n if r.stop is None else min(r.stop, n), r.step or 1)
+              for r, n in zip(ranges, info.grid)]
+    counts = [max(0, -(-(stop - start) // step)) for start, stop, step in bounds]
+    itemsize = max([info.itemsizes.get(v, 8) for v in names] + [8])
+    total_mb = int(np.prod(counts)) * itemsize * len(names) / 2 ** 20
+    slab_mb = _slab_mb()
+    if total_mb <= slab_mb:
+        return None
+
+    axis = get_adapter_for_info(info).slab_axis
+    block = int(ops[first].factors[axis])
+    plane_mb = total_mb / max(counts[axis], 1)
+    per_slab = max(block, int(slab_mb // max(plane_mb * block, 1e-9)) * block)
+    start, stop, step = bounds[axis]
+    box = [r.to_slice() for r in ranges]
+    parts = {name: [] for name in names}
+    for j in range(0, counts[axis], per_slab):
+        box[axis] = slice(start + j * step, min(stop, start + (j + per_slab) * step), step)
+        data = _read(info, names, ReadRequest(box=tuple(box)))
+        apply_post_ops(data, ops[:first + 1], info.positions or ())
+        for name in names:
+            parts[name].append(data[name])
+    return {name: np.concatenate(p, axis=axis) for name, p in parts.items()}, first + 1
 
 
 def _slab_mb():
@@ -55,249 +185,21 @@ def _slab_mb():
         return 1024.0
 
 
-def _read_coarsened(info, read_vars, narrowing):
-    """({var: array}, ops applied) when the read can be reduced slab by slab,
-    else None (read whole, then the post-ops).
-
-    It can when the post-ops up to the first Coarsen are only masks (each cell
-    on its own, so a slab can be masked alone) and the reader cuts a box from
-    the file (else every slab would read the whole file). The slab runs along
-    the reader's slowest axis, a whole number of blocks thick; masks and that
-    coarsen run per slab and the reduced slabs are joined. Smaller reads take
-    the plain path — the result is the same either way."""
-    ops = tuple(getattr(narrowing, 'post_ops', ()) or ())
-    first = next((i for i, op in enumerate(ops) if isinstance(op, Coarsen)), None)
-    grid = info.grid
-    if first is None or not (isinstance(grid, (tuple, list)) and len(grid) == 3):
-        return None
-    if not all(isinstance(op, VoxelMask) for op in ops[:first]):
-        return None
-    adapter = get_adapter_for_info(info)
-    if not adapter_capabilities(info)['strided_read']:
-        return None
-    ranges = list(narrowing.grid_ranges or [AxisRange(None, None, 1)] * 3)
-    bounds = [(r.start or 0, n if r.stop is None else min(r.stop, n), r.step or 1)
-              for r, n in zip(ranges, grid)]
-    counts = [max(0, -(-(b - a) // s)) for a, b, s in bounds]
-    item = max([info.itemsizes.get(v, 8) for v in read_vars] + [8])
-    total_mb = int(np.prod(counts)) * item * len(read_vars) / 2 ** 20
-    if total_mb <= _slab_mb():
-        return None
-    axis = int(getattr(adapter, 'slab_axis', 0))
-    f = int(ops[first].factors[axis])
-    plane_mb = total_mb / max(counts[axis], 1)
-    per = max(f, int(_slab_mb() // max(plane_mb * f, 1e-9)) * f)   # whole blocks per slab
-    a, b, s = bounds[axis]
-    parts = {v: [] for v in read_vars}
-    prefix = ops[:first + 1]
-    box = [r.to_slice() for r in ranges]
-    for j in range(0, counts[axis], per):
-        box[axis] = slice(a + j * s, min(b, a + (j + per) * s), s)
-        data = _read(info, read_vars, ReadRequest(box=tuple(box)))
-        _apply_post_ops(data, prefix, getattr(info, 'positions', None) or ())
-        for v in read_vars:
-            parts[v].append(data[v])
-    return {v: np.concatenate(p, axis=axis) for v, p in parts.items()}, first + 1
-
-
-def _source_geometry(info):
-    """The source's geometry, uncut, with listed point positions read in.
-
-    Inspect only marks a curvilinear grid (its points are bulk data); here the
-    adapter reads them whole, and _settle cuts them with the same index ranges
-    as the arrays, so data and positions stay aligned. An adapter that cannot
-    read them leaves index space — the honest answer, never an invented one."""
-    geom = getattr(info, 'geometry', None)
-    if not geom:
-        # A grid that states no geometry is placed in its own cell indices, so
-        # a cut is written where it sits among the source's cells (marked as
-        # cells: no physical position is claimed). Only for a grid this side
-        # read from the file — a stand-in for a remote source keeps the
-        # geometry the remote returned with the data.
-        grid = info.grid
-        if grid is not None and not info.positions and info.geometry_known:
-            return geo.cell_placement(len(grid))
-        return geom
-    if not isinstance(geom, geo.CurvilinearUnread):
-        return geom
-    reader = getattr(get_adapter_for_info(info), 'read_geometry', None)
-    return reader(info.filepath) if reader is not None else None
-
-
-def shares_read(dataset_info):
-    """True when several boxes of this file are best cut from ONE read: point
-    data (a box is a post-read mask over rows the read returns whole) and grids
-    whose reader has no strided read (it reads the whole array per box anyway).
-    A strided grid reader keeps one hyperslab read per box — smaller than the
-    whole file, and never larger than the boxes asked for."""
-    if getattr(dataset_info, 'positions', None) or \
-            dataset_info.rows is not None:
-        return True
-    return not adapter_capabilities(dataset_info)['strided_read']
-
-
-def materialize_boxes(dataset_info, narrowings):
-    """[materialize(dataset_info, n) for n in narrowings], reading the file once
-    when `shares_read` says the per-box reads would each be the whole file.
-
-    The shared read carries everything the boxes have in common — the particle
-    subsample pushed into the read, which the planner draws once per file for
-    every box — over the union of the variables they need. Each box then
-    gets its own grid crop (a copy, so one box's NaN mask cannot reach another)
-    or its own post-read row masks, in written order."""
-    narrowings = list(narrowings)
-    if len(narrowings) < 2 or not shares_read(dataset_info) or not _same_pushdown(narrowings):
-        return [materialize(dataset_info, n) for n in narrowings]
-    sets = [_read_set(dataset_info, n) for n in narrowings]
-    read_vars = []
-    for variables, extra in sets:
-        read_vars += [v for v in variables + extra if v not in read_vars]
-    first = narrowings[0]
-    base = _read(dataset_info, read_vars, ReadRequest(
-        rows=first.particle_index, row_count=first.total_particles))
-    geometry = _source_geometry(dataset_info)        # read once, cut per box
-    out = []
-    for narrowing, (variables, extra) in zip(narrowings, sets):
-        data = {}
-        for var in variables + extra:
-            arr = base[var]
-            if arr.ndim == 3:
-                # Always a copy: a threshold NaN-masks a grid in place.
-                arr = np.array(arr[narrowing.read_request().box])
-            data[var] = arr
-        out.append(_settle(dataset_info, data, geometry, narrowing, variables, extra))
-    return out
-
-
-def _same_pushdown(narrowings):
-    """True when the narrowings differ only in what a shared read can cut
-    afterwards (grid crop/stride, post-read ops, projection)."""
-    first = narrowings[0].particle_index
-    for n in narrowings[1:]:
-        idx = n.particle_index
-        if (idx is None) != (first is None):
-            return False
-        if isinstance(idx, slice) or isinstance(first, slice):
-            if idx != first:
-                return False
-        elif idx is not None and not np.array_equal(np.asarray(idx), np.asarray(first)):
-            return False
-    return True
-
-
-def _read_set(info, narrowing):
-    """(output variables, mask-only extras) a narrowing reads."""
-    # Output variables: the planner's projection, else everything listed.
-    if getattr(narrowing, 'project', None) is not None:
-        variables = _resolve_variables(info, list(narrowing.project))
-    else:
-        variables = _resolve_variables(info, None)
-    positions = info.positions or ()
-
-    # Read-set = output ∪ mask needs. A bbox/threshold may test a variable the
-    # user didn't keep — read it too, then drop it after masking.
-    needed = post_op_read_vars(getattr(narrowing, 'post_ops', ()), positions)
-    extra = sorted(needed - set(variables))
-    missing = [v for v in extra if v not in info.variables]
-    if missing:
-        raise ValueError(f"threshold/region needs variable(s) {missing} "
-                         f"not present in this dataset")
-    return variables, extra
-
-
-def _read(info, read_vars, request):
-    """{var: array} for `read_vars`, read through the format's reader, which
-    is asked only for the part `request` names."""
-    reader = get_adapter_for_info(info)
-    locations = {var: info.locations.get(var, var) for var in read_vars}
-    return {var: np.asarray(arr)
-            for var, arr in reader.read_parts(info.filepath, locations, request).items()}
-
-
 def _settle(info, data, geometry, narrowing, variables, extra, done=0):
-    """The Cut: `data` (read from the source `info` describes) after the
-    computed cuts — all but the first `done`, which a slab read already
-    applied — with `geometry`, the source's, cut to match."""
+    """The Cut: `data` after the post-read ops (all but the first `done`,
+    which a slab read already ran), with `geometry` cut to match."""
     positions = info.positions or ()
-    post_ops = narrowing.post_ops
-    _apply_post_ops(data, post_ops[done:], positions)     # in the order the spec wrote them
+    apply_post_ops(data, narrowing.post_ops[done:], positions)
+    for name in extra:
+        if name not in positions:
+            data.pop(name, None)
 
-    for v in extra:                       # drop mask-only vars, but keep coords (render needs them)
-        if v not in positions:
-            data.pop(v, None)
-
-    # Track where the block we just read sits in the source. Without this a
-    # cropped grid would be written out at the source's origin and land in the
-    # wrong place in world space — and two timesteps' ROIs would not align.
+    # Where the block read sits in the source. Without this a cropped grid
+    # would be written at the source's origin, in the wrong place — and two
+    # timesteps' cuts of one region would not line up.
     geometry = geo.narrowed(geometry, narrowing.grid_ranges)
-    for op in post_ops:                   # a block's value sits at the block's centre
+    for op in narrowing.post_ops:          # a block's value sits at its centre
         if isinstance(op, Coarsen):
             geometry = geo.coarsened(geometry, op.factors)
     return Cut(info.filepath, info.filetype, data, variables, positions=info.positions,
                geometry=geometry, attributes=copy.deepcopy(info.attributes))
-
-
-# ---------------------------------------------------------------------------
-# Post-read op application (written-order faithful)
-# ---------------------------------------------------------------------------
-def _apply_post_ops(data, post_ops, positions):
-    for op in post_ops:
-        if isinstance(op, RowMask):
-            mask = row_mask_from(op.bbox, op.predicates, data, positions or None)
-            if mask is not None:
-                _take_rows(data, mask)
-        elif isinstance(op, RowSample):
-            n = _row_count(data)
-            if isinstance(op.factor, int):
-                index = slice(None, None, op.factor)
-            else:
-                k = max(1, int(round(n * op.factor)))
-                # Seeded, for the same reason the pushdown path is: an unseeded
-                # draw makes the spec that produced this output unreproducible.
-                index = np.sort(sampling_rng().choice(n, size=k, replace=False))
-            for var in list(data):
-                arr = data[var]
-                if getattr(arr, 'ndim', 0) in (1, 2) and arr.shape[0] == n:
-                    data[var] = arr[index]
-        elif isinstance(op, VoxelMask):
-            mask = voxel_mask_from(op.predicates, data)
-            if mask is None:
-                continue
-            for var in list(data):
-                arr = data[var]
-                if getattr(arr, 'shape', None) == mask.shape:
-                    if not np.issubdtype(arr.dtype, np.floating):
-                        arr = arr.astype(np.float32)   # ints can't hold NaN
-                        from vislang.runtime import provenance
-                        provenance.note_cast(var)      # the record says so
-                    arr[~mask] = np.nan
-                    data[var] = arr
-        elif isinstance(op, Coarsen):
-            shape = next((np.shape(a) for a in data.values() if np.ndim(a) == 3), None)
-            for var in list(data):
-                arr = data[var]
-                if np.ndim(arr) == 3 and np.shape(arr) == shape:
-                    data[var] = block_reduce(arr, op.factors, op.how)
-        else:
-            raise ValueError(f"unknown post-read op {op!r}")
-
-
-def _take_rows(data, mask):
-    """Keep the rows where `mask` holds, on every row-aligned array."""
-    for var in list(data):
-        arr = data[var]
-        if getattr(arr, 'ndim', 0) >= 1 and arr.shape and arr.shape[0] == mask.shape[0]:
-            data[var] = arr[mask]
-
-
-def _row_count(data):
-    """The current particle/table row count: the most common leading dimension
-    among the 1-D/2-D arrays (grid cubes are 3-D and don't participate)."""
-    from collections import Counter
-    counts = Counter(arr.shape[0] for arr in data.values()
-                     if getattr(arr, 'ndim', 0) in (1, 2) and arr.shape)
-    if not counts:
-        raise ValueError("subsample after a threshold/region mask needs row "
-                         "(particle/table) data")
-    return counts.most_common(1)[0][0]
-

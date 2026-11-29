@@ -48,7 +48,7 @@ def show_narrowing(n):
           if n.grid_ranges else None)
     print(f"    project        : {proj}")
     print(f"    grid_ranges    : {gr}        # crop+stride pushed INTO the read")
-    print(f"    particle_index : {n.particle_index!r}   # row pushdown")
+    print(f"    rows           : {n.rows!r}   # row pushdown")
     if n.post_ops:
         print("    post_ops       : (applied AFTER the read, in this order)")
         for i, op in enumerate(n.post_ops):

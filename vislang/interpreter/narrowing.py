@@ -1,55 +1,44 @@
-"""The generalized narrowing model — the one structure the planner fuses every
-narrowing form into, and the one the physical read paths consult.
+"""The Narrowing: everything a spec's narrowing forms ask of one source.
 
-Two layers, matching the interpreter's two-axis form taxonomy:
+The planner fuses a spec's forms into one Narrowing, in two layers:
 
-- **Pushdown (structural cuts)** — knowable from metadata, folded INTO the read:
-  grid crop+stride (`grid_ranges`), particle row subsample (`particle_index`),
-  and projection (`project`, the output variable set). A reader sees only the
-  first two, as the `ReadRequest` that `read_request()` builds.
+  Cut while reading — knowable from the schema, so folded into the read:
+      grid_ranges   a crop and stride per grid axis   (region, subsample)
+      rows          which rows of a point set          (subsample)
+      project       which variables                    (fields)
+  A reader sees the first two, as the ReadRequest `read_request()` builds.
 
-- **Post-read ops (computed cuts)** — need the data, applied AFTER the read in
-  the exact order the spec wrote them (`post_ops`): `RowMask` (particle bbox /
-  value predicates), `RowSample` (a subsample demoted because a computed cut
-  preceded it in the spec — pushing it down would silently reorder), and
-  `VoxelMask` (grid value threshold, NaN-fill so the cube keeps its shape).
+  Cut after reading — `post_ops`, which need the values, applied in the order
+  the spec wrote them:
+      RowMask       drop rows outside a box or failing a threshold
+      RowSample     a subsample written after one of those (it samples what
+                    is left, so it cannot be moved into the read)
+      VoxelMask     a threshold on a grid: failing cells become NaN
+      Coarsen       one value per block of cells
+
+`apply_post_ops` runs the second layer on arrays, and `validate_narrowing`
+checks a Narrowing against a schema before anything is read.
 """
 
 import os
-from dataclasses import dataclass, field
+import warnings
+from collections import Counter
+from dataclasses import dataclass
 
 import numpy as np
 
 from vislang.formats.schema import EVERY_CELL, ReadRequest
 
-_OPS = ("<", "<=", ">", ">=", "==", "!=")
-_OP_FN = {"<": np.less, "<=": np.less_equal, ">": np.greater,
-          ">=": np.greater_equal, "==": np.equal, "!=": np.not_equal}
-
 
 # ---------------------------------------------------------------------------
-# Structured pieces a Narrowing is built from
+# What is cut while reading
 # ---------------------------------------------------------------------------
-
-# (grid) region, (grid) subsample
-
-# source("sim.h5")
-#   |> region(x=(0, 50))          # crop x to cells 0–50
-#   |> subsample(d, 2)            # keep every 2nd cell
-
-# to
-
-# [ AxisRange(start=0,    stop=50,   step=2),   # x: cropped AND strided
-#   AxisRange(start=None, stop=None, step=2),   # y: full extent, strided
-#   AxisRange(start=None, stop=None, step=2) ]  # z: full extent, strided
-#  ... ]
-
-
 @dataclass(frozen=True)
 class AxisRange:
-    """One grid axis: index-space crop [start:stop] with an optional stride.
-    None start/stop mean open (full extent). Interpretation-agnostic so a future
-    world-space region can convert to indices before building this."""
+    """One grid axis as cells [start:stop:step]; None start or stop is open.
+
+    region(x=(0, 50)) then subsample(2) on a 3-D grid becomes
+    [AxisRange(0, 50, 2), AxisRange(None, None, 2), AxisRange(None, None, 2)]."""
     start: int = None
     stop: int = None
     step: int = 1
@@ -57,63 +46,187 @@ class AxisRange:
     def to_slice(self):
         return slice(self.start, self.stop, self.step or 1)
 
-# (grid, particle) threshold
+
+# ---------------------------------------------------------------------------
+# What is cut after reading
+# ---------------------------------------------------------------------------
+_COMPARE = {"<": np.less, "<=": np.less_equal, ">": np.greater,
+            ">=": np.greater_equal, "==": np.equal, "!=": np.not_equal}
+
+
 @dataclass(frozen=True)
 class Predicate:
-    """A value filter: keep where `var` `op` `value` (scalar rhs)."""
+    """A threshold: keep where `var` `op` `value`."""
     var: str
     op: str
     value: float
 
+    def holds(self, values):
+        return _COMPARE[self.op](np.asarray(values), self.value)
 
-# (particle) region
+
 @dataclass(frozen=True)
 class BBox:
-    """A coordinate-VALUE box on the position variables (info.positions)."""
+    """A box on a point set's coordinate values, (x, y, z) bounds; None is open."""
     lo: tuple = (None, None, None)
     hi: tuple = (None, None, None)
 
 
-# ---------------------------------------------------------------------------
-# Post-read ops — computed cuts, applied in written order after the read
-# ---------------------------------------------------------------------------
-
-# (predicate) region, (particle) threshold
 @dataclass(frozen=True)
 class RowMask:
-    """Drop particle/table rows failing a bbox and/or ANDed value predicates."""
+    """Drop the rows outside `bbox` or failing any of `predicates`."""
     bbox: BBox = None
     predicates: tuple = ()
 
 
-# (particle) subsample that couldn't be pushed down
 @dataclass(frozen=True)
 class RowSample:
-    """A particle subsample demoted to post-read because a computed cut precedes
-    it in the spec ("every Nth of what's left" is order-sensitive). int = stride,
-    float in (0,1] = random fraction of the current rows."""
+    """A subsample of the rows left after an earlier mask: every `factor`-th
+    row for an int, a random fraction of them for a float in (0, 1]."""
     factor: object = 1
 
 
-# threshold
 @dataclass(frozen=True)
 class VoxelMask:
-    """Grid value threshold: NaN-fill voxels failing the ANDed predicates.
-    Shape-preserving (the cube stays dense), so it commutes with grid crops and
-    strides — order relative to them never changes the result."""
+    """A threshold on a grid: cells failing any predicate become NaN. The
+    grid keeps its shape, so the mask commutes with crops and strides."""
     predicates: tuple = ()
 
 
-# coarsen
 @dataclass(frozen=True)
 class Coarsen:
-    """Grid block reduction: one value per block of `factors` cells (per axis),
-    the block's mean/min/max. NOT shape-preserving and not commutative with a
-    threshold (masking before averaging is a different answer than after), so
-    it runs at its written position among the post-read ops. NaN cells (a
-    threshold's mask) are left out of a block; a block of only NaN stays NaN."""
+    """One value per block of `factors` cells: the block's mean, min or max,
+    leaving out NaN cells (a block of only NaN stays NaN). It changes the
+    grid's shape, and averaging before a mask differs from after, so it runs
+    exactly where the spec wrote it."""
     factors: tuple = (1, 1, 1)
     how: str = "mean"
+
+
+# ---------------------------------------------------------------------------
+# The Narrowing
+# ---------------------------------------------------------------------------
+@dataclass
+class Narrowing:
+    grid_ranges: list = None      # one AxisRange per grid axis; None = every cell
+    rows: object = None           # a slice or row numbers; None = every row
+    row_count: int = 0            # rows in the source, which `rows` applies to
+    project: tuple = None         # the output variables; None = every variable
+    post_ops: tuple = ()
+    positions: tuple = None       # the source's coordinate variables
+
+    def __post_init__(self):
+        self.post_ops = tuple(self.post_ops)
+        if self.project is not None:
+            self.project = tuple(self.project)
+
+    def read_request(self):
+        """What the reader is asked for: the grid box and the rows."""
+        box = tuple(r.to_slice() for r in self.grid_ranges) if self.grid_ranges else EVERY_CELL
+        return ReadRequest(box=box, rows=self.rows, row_count=self.row_count)
+
+
+def post_op_read_vars(post_ops, positions):
+    """The variables `post_ops` test, which must be read even when not output:
+    every threshold's variable, and the coordinates for a box on points."""
+    needed = set()
+    for op in post_ops:
+        if isinstance(op, (RowMask, VoxelMask)):
+            needed.update(p.var for p in op.predicates)
+        if isinstance(op, RowMask) and op.bbox is not None and positions:
+            needed.update(positions)
+    return needed
+
+
+# ---------------------------------------------------------------------------
+# Applying the post-read ops
+# ---------------------------------------------------------------------------
+def apply_post_ops(data, post_ops, positions):
+    """Run `post_ops` on `data` ({name: array}, changed in place), in order."""
+    for op in post_ops:
+        if isinstance(op, RowMask):
+            mask = _row_mask(op, data, positions)
+            if mask is not None:
+                _keep_rows(data, mask)
+        elif isinstance(op, RowSample):
+            n = _row_count(data)
+            if isinstance(op.factor, int):
+                index = slice(None, None, op.factor)
+            else:
+                k = max(1, int(round(n * op.factor)))
+                index = np.sort(sampling_rng().choice(n, size=k, replace=False))
+            for var, arr in list(data.items()):
+                if np.ndim(arr) in (1, 2) and len(arr) == n:
+                    data[var] = arr[index]
+        elif isinstance(op, VoxelMask):
+            mask = _voxel_mask(op, data)
+            for var, arr in list(data.items()):
+                if mask is not None and np.shape(arr) == mask.shape:
+                    if not np.issubdtype(arr.dtype, np.floating):
+                        arr = arr.astype(np.float32)   # ints can't hold NaN
+                        from vislang.runtime import provenance
+                        provenance.note_cast(var)      # the record says so
+                    arr[~mask] = np.nan
+                    data[var] = arr
+        elif isinstance(op, Coarsen):
+            shape = next((np.shape(a) for a in data.values() if np.ndim(a) == 3), None)
+            for var, arr in list(data.items()):
+                if np.ndim(arr) == 3 and np.shape(arr) == shape:
+                    data[var] = block_reduce(arr, op.factors, op.how)
+        else:
+            raise ValueError(f"unknown post-read op {op!r}")
+
+
+def _row_mask(op, data, positions):
+    """The rows (a boolean array) a RowMask keeps, or None when it tests nothing."""
+    mask = None
+    if op.bbox is not None and positions:
+        for axis, name in enumerate(positions):
+            lo, hi = op.bbox.lo[axis], op.bbox.hi[axis]
+            column = np.asarray(data[name])
+            m = np.ones(len(column), dtype=bool)
+            if lo is not None:
+                m &= column >= lo
+            if hi is not None:
+                m &= column <= hi
+            mask = m if mask is None else mask & m
+    for p in op.predicates:
+        m = p.holds(data[p.var])
+        mask = m if mask is None else mask & m
+    return mask
+
+
+def _voxel_mask(op, data):
+    """The cells (a boolean grid) a VoxelMask keeps, or None when it tests nothing."""
+    mask = None
+    for p in op.predicates:
+        values = np.asarray(data[p.var])
+        if values.ndim < 2:
+            raise ValueError(f"threshold on a grid needs a grid field; "
+                             f"{p.var!r} has shape {values.shape}")
+        m = p.holds(values)
+        if mask is not None and m.shape != mask.shape:
+            raise ValueError("threshold predicates reference grid fields of "
+                             f"different shapes: {m.shape} vs {mask.shape}")
+        mask = m if mask is None else mask & m
+    return mask
+
+
+def _keep_rows(data, mask):
+    """Keep the rows where `mask` holds, in every array of that many rows."""
+    for var, arr in list(data.items()):
+        if np.ndim(arr) >= 1 and len(arr) == len(mask):
+            data[var] = arr[mask]
+
+
+def _row_count(data):
+    """How many rows the point or table data has now: the most common length
+    among its 1-D and 2-D arrays (a grid's 3-D arrays are not rows)."""
+    counts = Counter(len(arr) for arr in data.values() if np.ndim(arr) in (1, 2))
+    if not counts:
+        raise ValueError("subsample after a threshold/region mask needs row "
+                         "(particle/table) data")
+    return counts.most_common(1)[0][0]
 
 
 _REDUCE = {"mean": np.nanmean, "min": np.nanmin, "max": np.nanmax}
@@ -124,7 +237,6 @@ def block_reduce(arr, factors, how):
     by the edge is reduced over the cells it holds, so the result has
     ceil(n / f) cells per axis — the shape a stride of f keeps. The mean of an
     integer field is float64; min and max keep the dtype."""
-    import warnings
     a = np.asarray(arr)
     f = tuple(int(k) for k in factors)[:a.ndim]
     f = f + (1,) * (a.ndim - len(f))
@@ -138,8 +250,8 @@ def block_reduce(arr, factors, how):
         if floaty:
             fill = np.nan
         else:
-            info = np.iinfo(a.dtype)
-            fill = info.max if how == "min" else info.min
+            limits = np.iinfo(a.dtype)
+            fill = limits.max if how == "min" else limits.min
         a = np.pad(a, pad, constant_values=fill)
     # Each block's cells laid out contiguously, in one fixed order, and reduced
     # along that last axis: the arithmetic (a mean's summation order) is then
@@ -214,96 +326,12 @@ def sample_rows(factor, total):
 
 
 # ---------------------------------------------------------------------------
-# The Narrowing
-# ---------------------------------------------------------------------------
-class Narrowing:
-    """A resolved, format-blind narrowing, built ONCE per materialize() call.
-
-    `grid_ranges` and `particle_index` are the pushdown layer, handed to the
-    reader as a ReadRequest. `post_ops` is the ordered computed layer the
-    planner lowered from the spec: RowMask / RowSample / VoxelMask / Coarsen,
-    applied by materialize in written order after the read. `project` names the
-    output variables (None = all); the read-set is project ∪ whatever post_ops
-    need.
-    """
-
-    def __init__(self, *, grid_ranges=None, particle_index=None, post_ops=(),
-                 project=None, total_particles=0, positions=None):
-        self.grid_ranges = grid_ranges          # list[AxisRange] (len == ndim) or None
-        self.particle_index = particle_index     # slice | np.ndarray | None
-        self.post_ops = tuple(post_ops)            # ordered RowMask|RowSample|VoxelMask|Coarsen
-        self.project = tuple(project) if project is not None else None  # output vars
-        self.total_particles = total_particles or 0
-        self.positions = positions
-
-    def read_request(self):
-        """What the reader is asked for: the grid box and the rows."""
-        box = tuple(r.to_slice() for r in self.grid_ranges) if self.grid_ranges else EVERY_CELL
-        return ReadRequest(box=box, rows=self.particle_index, row_count=self.total_particles)
-
-
-# ---------------------------------------------------------------------------
-# Post-read masks
-# ---------------------------------------------------------------------------
-def row_mask_from(bbox, predicates, data, positions):
-    """1-D boolean mask over particle/table rows from a bbox + ANDed predicates,
-    evaluated against the CURRENT `data` arrays. Returns None if nothing applies."""
-    mask = None
-    if bbox is not None and positions:
-        for axis, vname in enumerate(positions):
-            lo, hi = bbox.lo[axis], bbox.hi[axis]
-            col = np.asarray(data[vname])
-            m = np.ones(len(col), dtype=bool)
-            if lo is not None:
-                m &= col >= lo
-            if hi is not None:
-                m &= col <= hi
-            mask = m if mask is None else (mask & m)
-    for p in predicates:
-        m = _OP_FN[p.op](np.asarray(data[p.var]), p.value)
-        mask = m if mask is None else (mask & m)
-    return mask
-
-
-def voxel_mask_from(predicates, data):
-    """N-D boolean mask (True = keep) over a grid from ANDed value predicates.
-    Every predicate variable must be a loaded grid field of one common shape."""
-    mask = None
-    for p in predicates:
-        arr = np.asarray(data[p.var])
-        if arr.ndim < 2:
-            raise ValueError(f"threshold on a grid needs a grid field; "
-                             f"{p.var!r} has shape {arr.shape}")
-        m = _OP_FN[p.op](arr, p.value)
-        if mask is not None and m.shape != mask.shape:
-            raise ValueError("threshold predicates reference grid fields of "
-                             f"different shapes: {m.shape} vs {mask.shape}")
-        mask = m if mask is None else (mask & m)
-    return mask
-
-
-def post_op_read_vars(post_ops, positions):
-    """Variables the post-read ops need present at mask time (the read-set
-    extension): predicate vars, plus the position vars for any bbox."""
-    needed = set()
-    for op in post_ops:
-        if isinstance(op, (RowMask, VoxelMask)):
-            needed.update(p.var for p in getattr(op, 'predicates', ()))
-        if isinstance(op, RowMask) and op.bbox is not None and positions:
-            needed.update(positions)
-    return needed
-
-
-# ---------------------------------------------------------------------------
-# Static check (metadata only — runs before any bulk read)
+# The static check: against the schema, before anything is read
 # ---------------------------------------------------------------------------
 def validate_narrowing(info, n):
-    """Validate a planner-built Narrowing against an inspected schema. Raises a
-    clear error before any data is read.
-
-    NOTE: `info` must carry the FULL inspected variable list (pre-projection) —
-    a threshold/bbox may reference a variable outside `project` (read for the
-    mask, dropped after)."""
+    """Raise a clear error for anything `n` asks that the source `info`
+    cannot give. `info` must list every variable, not just the projection:
+    a threshold may test a variable that is read for it and then dropped."""
     if n.grid_ranges is not None:
         grid = info.grid
         if not (isinstance(grid, (tuple, list)) and len(grid) == len(n.grid_ranges)):
@@ -328,7 +356,7 @@ def validate_narrowing(info, n):
         if missing:
             raise ValueError(f"fields: variables not in dataset: {sorted(missing)}")
 
-    def _check_bbox():
+    def check_box():
         if not info.positions:
             raise ValueError("region on points needs coordinate variables "
                              "(info.positions); set inspect(positions=('x','y','z'))")
@@ -336,20 +364,21 @@ def validate_narrowing(info, n):
             if v not in info.variables:
                 raise ValueError(f"position variable {v!r} not in dataset")
 
-    def _check_predicates(preds, where):
-        for p in preds:
+    def check_predicates(predicates):
+        for p in predicates:
             if p.var not in info.variables:
-                raise ValueError(f"{where} variable {p.var!r} not in {info.variables}")
-            if p.op not in _OPS:
-                raise ValueError(f"{where} operator {p.op!r} invalid; one of {list(_OPS)}")
+                raise ValueError(f"threshold variable {p.var!r} not in {info.variables}")
+            if p.op not in _COMPARE:
+                raise ValueError(f"threshold operator {p.op!r} invalid; "
+                                 f"one of {list(_COMPARE)}")
 
     for op in n.post_ops:
         if isinstance(op, RowMask):
             if op.bbox is not None:
-                _check_bbox()
-            _check_predicates(op.predicates, "threshold")
+                check_box()
+            check_predicates(op.predicates)
         elif isinstance(op, VoxelMask):
-            _check_predicates(op.predicates, "threshold")
+            check_predicates(op.predicates)
         elif isinstance(op, Coarsen):
             if op.how not in _REDUCE:
                 raise ValueError(f"coarsen: how must be one of {list(_REDUCE)}, got {op.how!r}")

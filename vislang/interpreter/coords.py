@@ -273,8 +273,8 @@ def _geometry(info, read_points):
     from vislang.formats.inspect import is_remote
     if not read_points or is_remote(info.filepath):
         return None
-    from vislang.interpreter.load import _source_geometry
-    geometry = _source_geometry(info)
+    from vislang.interpreter.load import source_geometry
+    geometry = source_geometry(info)
     if not isinstance(geometry, geo.Curvilinear):
         raise ValueError("region: this grid lists each point's position, but they "
                          "could not be read to place a world-coordinate box")

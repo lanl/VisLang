@@ -82,8 +82,8 @@ def main():
     # -- non-reducible full-column read (GenericIO): read=full, output=selected -
     part = SourceInfo("f.gio", "GenericIO", ["x"], rows=1_000_000,
                        itemsizes={"x": 4})
-    # subsample to 1/10 via a particle_index slice (every 10th)
-    nwp = Narrowing(particle_index=slice(None, None, 10), total_particles=1_000_000,
+    # subsample to 1/10 via a row slice (every 10th)
+    nwp = Narrowing(rows=slice(None, None, 10), row_count=1_000_000,
                     project=("x",))
     ep = E.estimate_plan_cost(info=part, narrowing=nwp, site="local")
     check("genericio_output_is_subsample",
@@ -95,7 +95,7 @@ def main():
     # -- particle fraction count from a boolean mask ---------------------------
     mask = np.zeros(1000, dtype=bool)
     mask[:250] = True
-    nwm = Narrowing(particle_index=mask, total_particles=1000, project=("x",))
+    nwm = Narrowing(rows=mask, row_count=1000, project=("x",))
     partk = SourceInfo("f.gio", "GenericIO", ["x"], rows=1000,
                         itemsizes={"x": 4})
     em = E.estimate_plan_cost(info=partk, narrowing=nwm, site="local")

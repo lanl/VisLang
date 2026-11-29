@@ -989,7 +989,7 @@ def _derive(catalog, sid, want, key, schema, steps):
     (threshold, coarsen) in written order; a variable read only for a cut is
     dropped after it, as the reducer drops it; the result is stored under
     `key`, so asking again is an exact hit."""
-    from vislang.interpreter.load import _apply_post_ops
+    from vislang.interpreter.narrowing import apply_post_ops
     from vislang.interpreter.narrowing import Coarsen
     if want is None or schema is None or not isinstance(key, dict):
         return None
@@ -1004,7 +1004,7 @@ def _derive(catalog, sid, want, key, schema, steps):
     if ops is None:
         return None
     data = {v: np.array(arrays[v]) for v in need}
-    _apply_post_ops(data, ops, tuple(schema.get("positions") or ()))
+    apply_post_ops(data, ops, tuple(schema.get("positions") or ()))
     out = {v: data[v] for v in want}
     if geom:
         g = geo.decode(arrays[GEOMETRY_KEY])

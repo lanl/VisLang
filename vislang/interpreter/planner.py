@@ -36,7 +36,7 @@ axes:
   memory can be reduced.
 
 The lowered plan is one Narrowing: the pushdown layer (project + grid_ranges /
-particle_index) plus `post_ops`, the computed cuts in written order, applied by
+rows) plus `post_ops`, the computed cuts in written order, applied by
 materialize after the read.
 """
 
@@ -911,10 +911,10 @@ def _materialize_units(info, middles, label=None, notes=None, tags=None):
     # lowering drew one per box. The chains differ only in the region, so the
     # pushdowns agree in kind.
     first = lowered[0][0]
-    if first.particle_index is not None:
+    if first.rows is not None:
         for narrowing, _, _ in lowered[1:]:
-            if narrowing.particle_index is not None:
-                narrowing.particle_index = first.particle_index
+            if narrowing.rows is not None:
+                narrowing.rows = first.rows
     if len(lowered) == 1:
         loadeds = [materialize(info, lowered[0][0])]
     else:
@@ -1113,7 +1113,7 @@ def _lower(info, middle, steps, label=None):
             f = pushdown_subsample.uniform
             echo["particles"] = slice(None, None, f) if isinstance(f, int) else f
             rows = sample_rows(f, total) if total else None
-        narrowing = Narrowing(particle_index=rows, total_particles=total,
+        narrowing = Narrowing(rows=rows, row_count=total,
                               positions=getattr(info, "positions", None))
 
     narrowing.post_ops = tuple(post_ops)
@@ -1130,7 +1130,7 @@ def _lower(info, middle, steps, label=None):
     fuse_bits = []
     if narrowing.grid_ranges:
         fuse_bits.append(f"grid_ranges={echo['grid_ranges']}")
-    if narrowing.particle_index is not None:
+    if narrowing.rows is not None:
         fuse_bits.append(f"particles={echo.get('particles')}")
     if narrowing.project is not None:
         fuse_bits.append(f"project={list(narrowing.project)}")

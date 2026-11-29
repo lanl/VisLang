@@ -284,9 +284,9 @@ def _coarsened_cells(narrowing, grid):
 
 
 def _selected_particles(narrowing, total):
-    if narrowing is None or narrowing.particle_index is None:
+    if narrowing is None or narrowing.rows is None:
         return total
-    idx = narrowing.particle_index
+    idx = narrowing.rows
     if isinstance(idx, slice):
         return len(range(*idx.indices(total)))
     try:

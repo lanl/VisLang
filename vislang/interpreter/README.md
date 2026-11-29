@@ -3,7 +3,7 @@
 | File | What it holds |
 |---|---|
 | `planner.py` | `plan_pipeline` — site dispatch, static check, lowering, fusion, execution |
-| `narrowing.py` | the selection primitives: `Narrowing`, `AxisRange`, `Predicate`, `BBox`, row masks |
+| `narrowing.py` | the `Narrowing` the planner fuses a spec into: what is cut while reading (`AxisRange`s, rows, projection) and the post-read ops (`RowMask`, `RowSample`, `VoxelMask`, `Coarsen`) with `apply_post_ops`; the static check `validate_narrowing`; seeded row sampling |
 | `approval.py` | what a run is approved to do past its gates — over budget, no Slurm allocation, a fallback copy of whole files — each approved separately |
 | `coords.py` | which coordinates a `region` is in (the data's own, or `coords=`), and a grid's world box rewritten as the cells it selects — so everything after it sees cells on grids |
 | `track.py` | per-timestep regions and named boxes, placed by a centre or given by their bounds: reads a track file (centre or min/max) at planning time, checks coverage (or, for named boxes, which tag runs where) before any read, and turns one timestep's centre or bounds into a concrete fixed box |

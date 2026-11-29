@@ -97,19 +97,6 @@ class FormatAdapter:
                 for name, location in locations.items()}
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers (used by load implementations)
-# ---------------------------------------------------------------------------
-def _resolve_variables(dataset_info, variables):
-    """Default to all variables; validate any explicit request."""
-    if variables is None:
-        return list(dataset_info.variables)
-    invalid = set(variables) - set(dataset_info.variables)
-    if invalid:
-        raise ValueError(f"Variables not found in file: {invalid}")
-    return list(variables)
-
-
 def detect_positions(variables):
     """Best-effort ('x','y','z') coordinate variable names from a list of names.
 
