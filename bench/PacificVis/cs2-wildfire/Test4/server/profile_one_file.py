@@ -26,7 +26,7 @@ import cut_series as cs
 from vislang.dsl.forms import source, fields, subsample, region
 from vislang.dsl.ast_serialize import to_plan_json
 from vislang.dsl import reset_sinks
-from vislang.formats.dataset_info import GEOMETRY_KEY
+from vislang.formats.geometry import GEOMETRY_KEY
 from vislang.remote import executor
 
 path = os.path.join(src, f"fire#{label}.vts")
@@ -57,8 +57,8 @@ json.dump({str(label): names + [GEOMETRY_KEY]}, open(manifest, "w"))
 
 
 def sieve_cut():
-    from vislang.formats import adapters
-    adapters._VTK_LAST.clear()            # each run reads the file, as each timestep does
+    from vislang.formats.adapters import vtk as vtk_reader
+    vtk_reader._VTK_LAST.clear()            # each run reads the file, as each timestep does
     out = tempfile.mkdtemp(dir=tmp)
     so = sys.stdout
     sys.stdout = io.StringIO()            # the reducer prints its meta JSON
