@@ -280,13 +280,8 @@ def _chain(terminal):
 
 
 def _modality(info):
-    """'particles' if the dataset has coordinate vars / a particle count, else
-    'grid'. Decides how region/subsample/threshold lower."""
-    if info.positions:
-        return "particles"
-    if info.rows is not None:
-        return "particles"
-    return "grid"
+    """'particles' for a point set, else 'grid' (SourceInfo.is_point_set)."""
+    return "particles" if info.is_point_set else "grid"
 
 
 def _step_from_factor(factor):

@@ -40,10 +40,9 @@ def decide(info, node):
     "cells", or None when this side cannot tell (a schema that predates
     geometry), or "index" for a region this module already resolved. Raises
     when `coords=` asks for what the data cannot be."""
-    from vislang.interpreter.planner import _modality      # lazy: planner imports us
     if node.coords == "index":
         return "index"
-    if _modality(info) == "particles":
+    if info.is_point_set:
         if node.coords == "cells":
             raise ValueError("region(coords='cells'): point data has no cells — its "
                              "region is in world coordinates (the position "
@@ -75,22 +74,20 @@ def resolve_regions(info, middle, steps=None, *, read_points=True, label=None,
     out, modes = [], []
     for n in middle:
         if isinstance(n, RegionNode):
+            # A region whose track file is not read yet is decided later.
             mode = None if n.track_pending else decide(info, n)
             modes.append(None if mode == "index" else mode)
-            n = _resolve(info, n, steps, read_points, label, convert)
+            if mode not in (None, "index"):
+                n = _resolve(info, n, mode, steps, read_points, label, convert)
         out.append(n)
     _record_modes(modes)
     return out
 
 
-def _resolve(info, node, steps, read_points, label, convert):
-    if node.track_pending:
-        return node                         # a track file not read yet
-    mode = decide(info, node)
-    from vislang.interpreter.planner import _modality
-    if mode in (None, "index"):
-        return node
-    if _modality(info) == "particles":
+def _resolve(info, node, mode, steps, read_points, label, convert):
+    """`node`, decided as `mode` ("world" or "cells"), in array indices where
+    this side can place it."""
+    if info.is_point_set:
         return dataclasses.replace(node, coords="world")
     if mode == "cells":
         return _cells_to_index(info, node, steps, label)
@@ -283,12 +280,7 @@ def _geometry(info, read_points):
 
 
 def _ranges_to_cells(node, geometry, grid, steps):
-    box = {}
-    for axis, lo, hi in node.ranges:
-        if axis not in _AXIS_INDEX:
-            raise ValueError(f"region axis {axis!r} not one of x, y, z")
-        box[_AXIS_INDEX[axis]] = (lo, hi)
-    cells, clipped = geo.box_to_cells(geometry, grid, box)
+    cells, clipped = geo.box_to_cells(geometry, grid, _world_box(node.ranges))
     if not cells:
         # The box holds the whole grid: say so with one full axis rather than
         # an empty region, which no plan accepts.
@@ -303,6 +295,16 @@ def _ranges_to_cells(node, geometry, grid, steps):
     return dataclasses.replace(node, ranges=ranges, coords="index")
 
 
+def _world_box(ranges):
+    """{world axis 0|1|2: (lo, hi)} for a region's (axis name, lo, hi) ranges."""
+    box = {}
+    for axis, lo, hi in ranges:
+        if axis not in _AXIS_INDEX:
+            raise ValueError(f"region axis {axis!r} not one of x, y, z")
+        box[_AXIS_INDEX[axis]] = (lo, hi)
+    return box
+
+
 def _bounds_to_cells(geometry, grid, rows, label, who, steps):
     """A bounds box's per-timestep rows (label, ranges) in cells: each world
     box becomes the samples it selects (geo.box_to_cells, bounds inclusive,
@@ -313,11 +315,7 @@ def _bounds_to_cells(geometry, grid, rows, label, who, steps):
                 or tuple(r for r in rows if r[0] is None) or rows)
     out = []
     for lab, ranges in rows:
-        box = {}
-        for axis, lo, hi in ranges:
-            if axis not in _AXIS_INDEX:
-                raise ValueError(f"region axis {axis!r} not one of x, y, z")
-            box[_AXIS_INDEX[axis]] = (lo, hi)
+        box = _world_box(ranges)
         at = f" at timestep #{lab}" if lab is not None else ""
         try:
             cells, clipped = geo.box_to_cells(geometry, grid, box)

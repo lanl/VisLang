@@ -192,29 +192,32 @@ def _inspect_remote(uri, positions=None, allow_fetch=True):
         # Not a schema problem: no copy would help, so say so plainly.
         raise FileNotFoundError(f"{remote_path}: no such file on {conn.host}")
     if not meta or not meta.get("ok") or meta.get("needs_adapter"):
-        size = None
-        if not allow_fetch:
-            try:
-                from vislang.remote.download import remote_stat
-                st = remote_stat(conn, remote_path)
-                size = st[0] if st else None
-            except Exception:
-                size = None
         # No schema (or an unrecognized format: the remote can't conform an
         # adapter without a model). Fetch the whole file so the LOCAL inspect can
         # bind/enrich or raise NeedsAdapterError against a real local copy.
-        if not allow_fetch:
-            why = ("the format is unrecognized remotely (an adapter must be "
-                   "written against a local copy)"
-                   if (meta or {}).get("needs_adapter")
-                   else "the remote inspect returned no schema")
-            raise SchemaUnavailable(f"{uri}: {why} — a whole-file fetch would be "
-                                    f"needed, and is refused here.", size=size)
-        return _inspect_via_fetch(uri, positions)
+        if allow_fetch:
+            return _inspect_via_fetch(uri, positions)
+        why = ("the format is unrecognized remotely (an adapter must be "
+               "written against a local copy)"
+               if (meta or {}).get("needs_adapter")
+               else "the remote inspect returned no schema")
+        raise SchemaUnavailable(f"{uri}: {why} — a whole-file fetch would be "
+                                f"needed, and is refused here.",
+                                size=_remote_size(conn, remote_path))
     # Inspect runs on the LOGIN NODE over plain ssh — cheap, and it needs no
     # Slurm allocation. The allocation check belongs at the reduce seam (where the
     # lowering ships to a compute node), not here.
     return _build_remote_info(uri, meta, positions)
+
+
+def _remote_size(conn, remote_path):
+    """The remote file's size in bytes, or None when one stat cannot tell."""
+    try:
+        from vislang.remote.download import remote_stat
+        st = remote_stat(conn, remote_path)
+        return st[0] if st else None
+    except Exception:
+        return None
 
 
 def schema_unavailable_text(e):

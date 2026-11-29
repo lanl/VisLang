@@ -65,6 +65,12 @@ class SourceInfo:
                    # either way — not "index space".
                    geometry_known="geometry" in schema)
 
+    @property
+    def is_point_set(self):
+        """True for points or table rows; False for a grid. Decides how a
+        region, a subsample and a threshold apply."""
+        return bool(self.positions) or self.rows is not None
+
     def wire_dimensions(self):
         """{'grid': shape, 'particles': rows}, the wire's form of grid and rows."""
         dims = {}
