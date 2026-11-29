@@ -166,7 +166,7 @@ the rule that layer owns — read those first when working inside a folder.
   the pipeline carries). `geometry.py` says where a grid's samples sit —
   `Uniform`, `Curvilinear`, `CurvilinearUnread`, `CurvilinearSample` or None —
   and how a cut, a coarsening and a world box act on it.
-  `adapters.py` holds the Tier-0 readers (yt, VTK, HDF5, netCDF-3, FITS,
+  `adapters/` holds the Tier-0 readers, one module each (yt, VTK, HDF5, netCDF-3, FITS,
   GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model
   handshake (`gather_adapter_evidence`, `conform_and_freeze`);
   `generated_adapters/` the frozen modules; `schema_binding.py` HDF5 semantics;

@@ -9,7 +9,7 @@ format is; everything downstream is format-blind. A reader gets a
 | `inspect.py` | `inspect_file` / `inspect_source` — schema only, no bulk read |
 | `series.py` | `describe_series` — a timeseries' `#N` labels in a few words (runs, steps, gaps); standard library only, shared with the ParaView panel |
 | `schema.py` | the reader interface: `Schema` and `Variable` (what `inspect` returns), `ReadRequest` (what a read is asked for) |
-| `adapters.py` | the Tier-0 trusted readers (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) and `NeedsAdapterError` |
+| `adapters/` | the trust ladder that picks a reader (`__init__.py`), the reader contract `FormatAdapter` and its errors (`base.py`), and the Tier-0 readers, one module each (yt, VTK, HDF5, netCDF-3, FITS, GenericIO, npz, size-checked raw) |
 | `source_info.py` | `SourceInfo`, what every layer above knows about a source before reading it: a reader's Schema, flattened, plus the coordinate variables |
 | `geometry.py` | where a grid's samples sit — `Uniform`, `Curvilinear`, `CurvilinearUnread`, `CurvilinearSample` or None — and how a cut, a coarsening and a world box act on it, with its array and JSON encodings |
 | `user_adapters.py` | readers the user wrote by hand: load the adapters folder, add/remove/new, and the `which`/`test` checks behind `sieve adapter` |

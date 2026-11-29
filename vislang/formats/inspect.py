@@ -3,7 +3,7 @@
 Two layers, mirroring the planner's site split (planner._plan_remote /
 _plan_local):
 
-  inspect_file(path)   — the LOCAL primitive. Dispatch lives in adapters.py: the
+  inspect_file(path)   — the LOCAL primitive. Dispatch lives in adapters/: the
                          registry picks the adapter that recognizes the file.
                          Unknown formats raise (NeedsAdapterError, surfaced by the
                          MCP `inspect` tool). Always called with a path local to
@@ -27,8 +27,7 @@ import sys
 
 from vislang.formats.source_info import SourceInfo
 from vislang.formats.schema import Schema
-from vislang.formats.adapters import (get_adapter, detect_positions,  # noqa: F401
-                      UnsupportedFormatError, NeedsAdapterError)
+from vislang.formats.adapters import get_adapter, UnsupportedFormatError, NeedsAdapterError
 
 # scheme:// or user@host:  — matches planner._REMOTE.
 _REMOTE = re.compile(r"^[a-z][a-z0-9+.-]*://|^[^/\s]+@[^/\s]+:")
@@ -88,6 +87,34 @@ def _auto_positions(info):
     if info.grid is not None and info.rows is None:
         return None
     return detect_positions(info.variables)
+
+
+def detect_positions(variables):
+    """Best-effort ('x','y','z') coordinate variable names from a list of names.
+
+    Returns a 3-tuple or None (no confident match). Works on names alone, so
+    `inspect` can resolve it without reading data. Format-blind.
+    """
+    keys = list(variables)
+    if 'x' in keys and 'y' in keys and 'z' in keys:
+        return ('x', 'y', 'z')
+
+    lower = {k.lower(): k for k in keys}
+    if 'x' in lower and 'y' in lower and 'z' in lower:
+        return (lower['x'], lower['y'], lower['z'])
+
+    for px, py, pz in [('X', 'Y', 'Z'), ('pos_x', 'pos_y', 'pos_z'),
+                       ('position_x', 'position_y', 'position_z'), ('px', 'py', 'pz')]:
+        if px in keys and py in keys and pz in keys:
+            return (px, py, pz)
+
+    xs = [k for k in keys if 'x' in k.lower()]
+    ys = [k for k in keys if 'y' in k.lower()]
+    zs = [k for k in keys if 'z' in k.lower()]
+    if len(xs) == len(ys) == len(zs) == 1:
+        return (xs[0], ys[0], zs[0])
+
+    return None
 
 
 class SchemaUnavailable(Exception):

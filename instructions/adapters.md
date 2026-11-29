@@ -1,6 +1,7 @@
 # Adapters & the Trust Ladder
 
-Format dispatch lives in `adapters.py`. Each adapter implements one contract,
+Format dispatch lives in `adapters/__init__.py`, one module per reader beside
+it. Each adapter implements one contract (`adapters/base.py`),
 whose types are all in `schema.py`: `can_handle` (cheap recognition),
 `inspect` (header → `Schema`), and `read_part(path, location, request)` (the
 part of one array a `ReadRequest` names: a grid `box`, or `rows`). A reader
@@ -25,7 +26,7 @@ other reader takes the file. Names are routing keys, so a user adapter may not
 take a built-in's name or another user adapter's.
 
 There is no verification gate: the person who wrote it vouches for it, as for
-an edit to this file. The gate stays on the model's route. `sieve adapter test`
+an edit to Sieve's own readers. The gate stays on the model's route. `sieve adapter test`
 is the check on request — inspect, then a narrowed corner read compared with a
 wider read cut down. `sieve adapter new` writes a template from
 `adapter_templates/` (`basic`: `read()` returns the full array and the base

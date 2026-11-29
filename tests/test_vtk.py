@@ -410,6 +410,7 @@ def test_selective_read():
     import pyvista as pv
     import vtk as _vtk
     from vislang.formats import adapters as A
+    from vislang.formats.adapters import vtk as vtk_reader
     from vislang.formats.inspect import inspect_file
     from vislang.interpreter.narrowing import Narrowing
     import vislang.interpreter.estimate as E
@@ -437,14 +438,14 @@ def test_selective_read():
     ap = paths["appended"]
 
     full = SourceInfo.from_schema(ap, "VTK", A.VTKAdapter()._inspect_mesh(ap, pv.read(ap)))
-    A._VTK_LAST.clear()
+    vtk_reader._VTK_LAST.clear()
     real_read = pv.read
     pv.read = lambda *a, **k: (_ for _ in ()).throw(AssertionError("bulk read in inspect"))
     try:
         meta = inspect_file(ap)
     finally:
         pv.read = real_read
-    check("sel_inspect_reads_no_bulk", A._VTK_LAST == {}, A._VTK_LAST)
+    check("sel_inspect_reads_no_bulk", vtk_reader._VTK_LAST == {}, vtk_reader._VTK_LAST)
     same = (meta.variables == full.variables and meta.grid == full.grid and meta.rows == full.rows
             and meta.itemsizes == full.itemsizes and meta.geometry == full.geometry
             and {k: v for k, v in meta.attributes.items() if k != "vtk_appended"}
@@ -457,10 +458,10 @@ def test_selective_read():
     check("sel_no_pushdown_inline",
           A.adapter_capabilities(inspect_file(paths["inline"]))["column_pushdown"] is False)
 
-    A._VTK_LAST.clear()
+    vtk_reader._VTK_LAST.clear()
     ad = A.VTKAdapter()
     got = ad.read_parts(ap, {"a": "a", "c": "c"}, EVERYTHING)
-    kept = A._VTK_LAST["mesh"]
+    kept = vtk_reader._VTK_LAST["mesh"]
     check("sel_reads_only_requested", set(kept.point_data.keys()) == {"a", "c"},
           list(kept.point_data.keys()))
     ok = all(np.array_equal(got[n], np.asarray(g.point_data[n]).reshape((nx, ny, nz),
@@ -468,7 +469,7 @@ def test_selective_read():
              for n in ("a", "c"))
     check("sel_values_equal_full_read", ok)
     listed = ad.read_geometry(ap)
-    check("sel_positions_from_same_read", A._VTK_LAST["mesh"] is kept)
+    check("sel_positions_from_same_read", vtk_reader._VTK_LAST["mesh"] is kept)
     want = np.asarray(g.points).reshape(nz, ny, nx, 3).transpose(2, 1, 0, 3)
     check("sel_positions_equal", np.array_equal(listed.points, want))
     got["a"][:] = np.nan
