@@ -44,10 +44,7 @@ class GenericIOAdapter(FormatAdapter):
             return _do(f"{filepath}#0")
 
     def inspect(self, filepath):
-        # Header-only metadata — NO bulk read. The previous implementation read
-        # every variable's full array (~743s on an 8.9 GB HACC file) just to list
-        # names and compute per-variable min/max; those min/max attributes were
-        # unused, so we drop them and read only the header.
+        # The header only: no bulk read.
         os.environ['GENERICIO_NO_MPI'] = 'true'
         import pygio
 
@@ -68,7 +65,7 @@ class GenericIOAdapter(FormatAdapter):
         n = _hdr(pygio.read_num_elems, filepath)
         rows = n if isinstance(n, int) and n >= 0 else None
 
-        # Box size, needed to write this format back out (my_save). Same #0
+        # Box size, needed to write this format back out (save._write_genericio). Same #0
         # fallback as the names above. NB phys_ORIGIN is deliberately not
         # captured: pygio.read_phys_origin returns the phys_scale (verified — two
         # files written with different origins read back the same origin, equal to

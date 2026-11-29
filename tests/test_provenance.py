@@ -784,7 +784,7 @@ def test_parent_link():
     reset_sinks()
     with provenance.run("spec.py", spec_code="# gio parent\n"):
         with provenance.pipeline(save(source(src), gio)):
-            save_mod.save_loaded(loaded, gio)
+            save_mod.save_cut(loaded, gio)
     reset_sinks()
     check("gio_record_is_a_sidecar", os.path.exists(provenance.sidecar_path(gio)))
     child = os.path.join(d, "c.npz")

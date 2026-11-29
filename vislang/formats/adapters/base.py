@@ -4,7 +4,8 @@ import os
 
 
 class UnsupportedFormatError(Exception):
-    """Raised when no registered adapter recognizes a file."""
+    """A file Sieve recognizes but cannot read (an unstructured VTK mesh, an
+    npz with no data arrays), or a path that is not a file."""
 
 
 class NeedsAdapterError(Exception):
@@ -40,6 +41,9 @@ class FormatAdapter:
     `location` is the variable's `Variable.location` (its name when that is
     None). `name` routes a dataset back to its reader, so it must be unique.
 
+    A reader of a curvilinear grid overrides `read_geometry` to read its listed
+    point positions (inspect reports them as geo.CurvilinearUnread).
+
     Flags that tell the planner what a read costs:
       supports_strided_read     a box or stride is read without reading the rest
       supports_column_pushdown  only the requested arrays are read from disk
@@ -47,6 +51,7 @@ class FormatAdapter:
                                 slabs along it
       fast_axis                 the contiguous axis, read in whole runs (a
                                 stride along it saves nothing); None = unknown
+    A reader whose flags depend on the file overrides `capabilities_for`.
     """
 
     name = None
@@ -70,6 +75,15 @@ class FormatAdapter:
     def read_part(self, filepath, location, request):
         """The part of the array at `location` that `request` asks for."""
         return request.cut(self.read(filepath, location))
+
+    def read_geometry(self, filepath):
+        """A curvilinear grid's listed point positions (geo.Curvilinear), or None."""
+        return None
+
+    @classmethod
+    def capabilities_for(cls, info):
+        """Flags for this one file, overriding the class's own."""
+        return {}
 
     def read_parts(self, filepath, locations, request):
         """{name: part} for {name: location}, one array at a time."""

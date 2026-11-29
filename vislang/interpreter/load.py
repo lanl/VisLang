@@ -103,8 +103,7 @@ def source_geometry(info):
         return None
     if not isinstance(geometry, geo.CurvilinearUnread):
         return geometry
-    read_points = getattr(get_adapter_for_info(info), 'read_geometry', None)
-    return read_points(info.filepath) if read_points is not None else None
+    return get_adapter_for_info(info).read_geometry(info.filepath)
 
 
 def _read_set(info, narrowing):

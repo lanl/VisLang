@@ -272,11 +272,6 @@ def block_reduce(arr, factors, how):
         return _REDUCE[how](b, axis=-1)
 
 
-def coarsened_count(n, factor):
-    """Cells a block factor keeps along an axis of `n` cells."""
-    return -(-int(n) // int(factor)) if n else 0
-
-
 # ---------------------------------------------------------------------------
 # Random row selection — seeded, so a spec is reproducible
 # ---------------------------------------------------------------------------

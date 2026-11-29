@@ -53,7 +53,8 @@ _generated_cache_loaded = False
 
 
 def register_generated_adapter(adapter):
-    """Add a learned adapter so future files route to it as Tier 0."""
+    """Add a frozen generated adapter, so later files of its format are read
+    without the model."""
     if adapter.name not in _GENERATED_BY_NAME:
         _GENERATED.append(adapter)
         _GENERATED_BY_NAME[adapter.name] = adapter
@@ -62,8 +63,8 @@ def register_generated_adapter(adapter):
 def _llm_module():
     """The Tier-1 module (llm_adapter), imported lazily to avoid a circular
     import (llm_adapter imports from adapters). None only if it fails to import.
-    No API/dspy dependency anymore — it holds the evidence gatherer, the
-    conformance harness, and the frozen-adapter loader."""
+    It holds the evidence gatherer, the conformance harness, and the
+    frozen-adapter loader."""
     try:
         from vislang.formats import llm_adapter
         return llm_adapter
@@ -164,25 +165,20 @@ def _adapter_for_name(name):
     return _GENERATED_BY_NAME.get(name)
 
 
-def adapter_capabilities(dataset_info):
-    """{flag: bool} for the adapter behind a SourceInfo — lets the planner
-    report/decide pushdown without instantiating a reader."""
-    found = _adapter_for_name(dataset_info.filetype)
-    cls = (found if isinstance(found, type) else type(found)) if found is not None \
-        else FormatAdapter
-    caps = {"strided_read": getattr(cls, 'supports_strided_read', False),
-            "column_pushdown": getattr(cls, 'supports_column_pushdown', False),
-            "fast_axis": getattr(cls, 'fast_axis', None)}
-    per_file = getattr(cls, 'capabilities_for', None)   # flags that depend on the file
-    if per_file is not None:
-        caps.update(per_file(dataset_info))
-    return caps
+def adapter_capabilities(info):
+    """{flag: value} for the reader behind a SourceInfo, so the planner can
+    price and plan a read without making a reader."""
+    found = _adapter_for_name(info.filetype)
+    cls = FormatAdapter if found is None else found if isinstance(found, type) else type(found)
+    return {"strided_read": cls.supports_strided_read,
+            "column_pushdown": cls.supports_column_pushdown,
+            "fast_axis": cls.fast_axis,
+            **cls.capabilities_for(info)}
 
 
-def get_adapter_for_info(dataset_info):
-    """Return the adapter that produced a given SourceInfo (route load back)."""
-    found = _adapter_for_name(dataset_info.filetype)
+def get_adapter_for_info(info):
+    """The reader that inspected `info`, found by its filetype."""
+    found = _adapter_for_name(info.filetype)
     if found is not None:
         return found() if isinstance(found, type) else found
-    raise UnsupportedFormatError(
-        f"No adapter for filetype {dataset_info.filetype!r}")
+    raise UnsupportedFormatError(f"No adapter for filetype {info.filetype!r}")

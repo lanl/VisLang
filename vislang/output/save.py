@@ -1,17 +1,17 @@
-"""Write a materialized result to disk: convert on request, else preserve.
+"""Write a Cut to disk: convert on request, else preserve.
 
 The output format follows the sink path's extension when it is a known one
-(.npz / .h5 / .hdf5 / .hdf / .gio / .vti / .vts / .vtp / .vtk / .vtkhdf); with no
+(.npz / .h5 / .hdf5 / .hdf / .gio / .vti / .vts / .vtp / .vtk / .vtkhdf / .nc); with no
 recognized extension it defaults to the SOURCE's original format so a round-trip
 keeps the file type. So an extension IS the conversion request — `save(node,
 "roi.vti")` over an HDF5 source converts, and this holds for a timeseries too,
 where the extension names the per-timestep format inside the output folder.
-Writers exist for HDF5, npz, GenericIO, and VTK; formats without a writer yet
-(FITS, yt, raw) fall back to npz with a printed note — add a writer here to
-extend.
+Writers exist for HDF5, npz, GenericIO, VTK and netCDF-4; formats without a
+writer (FITS, yt, raw) fall back to npz with a printed note — add a writer here
+to extend.
 
 Writers are Tier-0 only. A format read through a verified LLM-written adapter
-can be converted OUT of — once `read_array` has passed its conformance gate the
+can be converted OUT of — once its reader has passed its conformance gate the
 data is plain numpy and is format-blind — but there is no way to generate a
 writer, and that asymmetry is deliberate: reading has a deterministic oracle
 (does the trusted library parse the real file), whereas trusting a generated
@@ -24,8 +24,8 @@ parameters and error, so it is a blocker here rather than something a sink does
 quietly.
 
 GenericIO is a *constrained* writer: pygio takes equal-length 1-D columns of a
-few dtypes plus the box geometry (`phys_scale`/`phys_origin`, which inspect
-already captures into `attributes`). When a result cannot satisfy that — a grid,
+few dtypes plus the box size (`phys_scale`, which inspect reads from the header
+into `attributes`; the origin is written as 0). When a result cannot satisfy that — a grid,
 a dtype pygio rejects, a header with no box size — we do NOT invent the missing
 metadata: format preservation degrades to npz with a note saying why. An
 explicit `.gio` path is a request, not a default, so it raises instead.
@@ -98,7 +98,7 @@ class Stamp:
 PROV_KEY = "sieve_provenance"
 
 
-def _prov_blob(loaded, stamp, ascii=False):
+def _prov_blob(cut, stamp, ascii=False):
     """(record as YAML text, {"history": line}) for embedding, or (None, {}).
 
     `ascii=True` for containers that refuse anything else (VTK string arrays)."""
@@ -108,42 +108,42 @@ def _prov_blob(loaded, stamp, ascii=False):
     from vislang.runtime import provenance
     # CF-style: newest first, prepending anything the source carried, so a
     # chain of processing steps stays visible to ordinary tooling.
-    flat = {"history": _history(loaded, rec)}
+    flat = {"history": _history(cut, rec)}
     return provenance.to_yaml(rec, ascii=ascii), flat
 
 
-def _history(loaded, rec):
+def _history(cut, rec):
     logical = rec.get("logical") or {}
     sieve = logical.get("sieve") or {}
     what = (rec.get("result_summary") or "").split("\n")[0]
     line = (f"{(rec.get('realization') or {}).get('at')}: sieve "
             f"{sieve.get('version')} ({sieve.get('commit')}): {what}")
-    prior = (getattr(loaded, "attributes", None) or {}).get("history")
+    prior = cut.attributes.get("history")
     if isinstance(prior, bytes):
         prior = prior.decode("utf-8", "replace")
     return f"{line}\n{prior}" if prior else line
 
 
-def _write_npz(out, loaded, stamp):
-    blob, _ = _prov_blob(loaded, stamp)
+def _write_npz(out, cut, stamp):
+    blob, _ = _prov_blob(cut, stamp)
     # Where a grid sits travels as reserved `sieve_*` members (origin + spacing,
     # or every point's position), which the npz reader turns back into
     # geometry — so a cut saved as .npz can be cut again and still land in the
     # right place.
-    extra = geo.to_arrays(loaded.geometry) if _is_grid(loaded) else {}
+    extra = geo.to_arrays(cut.geometry) if _is_grid(cut) else {}
     if blob is not None:
         # A reserved key, skipped by the npz reader so it never surfaces as a
         # variable. np.savez needs arrays, hence the 0-d wrapper.
         extra[PROV_KEY] = np.array(blob)
         stamp.embedded = True
-    np.savez(out, **loaded.data, **extra)
+    np.savez(out, **cut.data, **extra)
 
 
-def _write_hdf5(out, loaded, stamp):
+def _write_hdf5(out, cut, stamp):
     import h5py
-    blob, flat = _prov_blob(loaded, stamp)
+    blob, flat = _prov_blob(cut, stamp)
     with h5py.File(out, "w") as f:
-        for name, arr in loaded.data.items():
+        for name, arr in cut.data.items():
             f.create_dataset(name, data=np.asarray(arr))   # "/" -> groups
         if blob is not None:
             _attach_attrs(f.attrs, blob, flat, out, stamp)
@@ -182,7 +182,7 @@ pygio.write_genericio(out, cols, meta["scale"], meta["origin"])
 """
 
 
-def _write_genericio(out, loaded, stamp):
+def _write_genericio(out, cut, stamp):
     """One GenericIO file from equal-length 1-D columns. A partitioned source
     (`file#0…#7`, one per MPI rank) collapses to a single unpartitioned file —
     the ranks were a property of the write, not of the data, and pygio reads the
@@ -198,8 +198,8 @@ def _write_genericio(out, loaded, stamp):
     import subprocess
     import sys
     import tempfile
-    attrs = getattr(loaded, "attributes", None) or {}
-    cols = {name: np.ascontiguousarray(arr) for name, arr in loaded.data.items()}
+    attrs = cut.attributes
+    cols = {name: np.ascontiguousarray(arr) for name, arr in cut.data.items()}
     meta = {"scale": _phys3(attrs.get("phys_scale")),
             "origin": _phys3(attrs.get("phys_origin")) or [0.0, 0.0, 0.0]}
     env = {k: v for k, v in os.environ.items() if k != "GENERICIO_NO_MPI"}
@@ -215,13 +215,10 @@ def _write_genericio(out, loaded, stamp):
         raise RuntimeError(f"pygio write failed: {tail}")
 
 
-def _is_grid(loaded):
+def _is_grid(cut):
     """True when every array is one grid (>= 2-D, one shape)."""
-    shapes = {np.asarray(a).shape for a in (loaded.data or {}).values()}
+    shapes = {np.asarray(a).shape for a in (cut.data or {}).values()}
     return len(shapes) == 1 and len(next(iter(shapes))) >= 2
-
-
-# (_WRITERS is assembled below, once every writer above it is defined.)
 
 
 def _phys3(value):
@@ -253,7 +250,7 @@ def _pygio_write_reason():
     return None
 
 
-def _genericio_blocker(loaded):
+def _genericio_blocker(cut):
     """Why this result cannot be written as GenericIO, or None if it can.
 
     Order matters: the checks about THIS RESULT come first, and the check about
@@ -261,8 +258,8 @@ def _genericio_blocker(loaded):
     pygio was built with, and saying so is the more useful diagnostic — reporting
     "pygio is read-only" for a result that could never be written either way
     sends the reader off to rebuild a library that was not the problem."""
-    data = loaded.data
-    attrs = getattr(loaded, "attributes", None) or {}
+    data = cut.data
+    attrs = cut.attributes
     if not data:
         return "no arrays to write"
     if _phys3(attrs.get("phys_scale")) is None:
@@ -307,7 +304,7 @@ _VTK_MODELS = {".vti": ("uniform",), ".vts": ("structured", "uniform"),
                ".vtkhdf": ("uniform", "structured", "points")}
 
 
-def _vtk_model(loaded):
+def _vtk_model(cut):
     """(model, reason): 'uniform', 'structured' or 'points' for this result,
     else None + why.
 
@@ -315,7 +312,7 @@ def _vtk_model(loaded):
     infers modality — 3-D arrays are a grid, equal-length 1-D columns with
     coordinates are a point set. A grid is 'structured' when its geometry lists
     every point's position (and those positions match the grid's shape)."""
-    data = loaded.data
+    data = cut.data
     if not data:
         return None, "no arrays to write"
     ndims = {np.asarray(a).ndim for a in data.values()}
@@ -323,8 +320,8 @@ def _vtk_model(loaded):
         shapes = {np.asarray(a).shape for a in data.values()}
         if len(shapes) > 1:
             return None, f"3-D arrays have differing shapes {sorted(shapes)}"
-        if isinstance(loaded.geometry, geo.Curvilinear):
-            listed = loaded.geometry.points.shape[:-1]
+        if isinstance(cut.geometry, geo.Curvilinear):
+            listed = cut.geometry.points.shape[:-1]
             if listed != next(iter(shapes)):
                 return None, (f"point positions {listed} do not match the grid "
                               f"{next(iter(shapes))}")
@@ -334,7 +331,7 @@ def _vtk_model(loaded):
         lengths = {np.asarray(a).shape[0] for a in data.values()}
         if len(lengths) > 1:
             return None, f"columns have unequal lengths {sorted(lengths)}"
-        positions = loaded.positions
+        positions = cut.positions
         if not positions:
             return None, "point output needs coordinate variables; none identified"
         missing = [p for p in positions if p not in data]
@@ -345,19 +342,19 @@ def _vtk_model(loaded):
                   f"grids or 1-D columns, not a mix")
 
 
-def _vtk_default_ext(loaded):
+def _vtk_default_ext(cut):
     """The VTK extension that fits this result, for when none was requested
     (preserving a VTK source). A point set wants .vtp, a grid .vti; an
     undecidable result falls back to the table default and the blocker then
     reports why it cannot be written."""
-    model, _ = _vtk_model(loaded)
+    model, _ = _vtk_model(cut)
     return {"points": ".vtp", "uniform": ".vti",
             "structured": ".vts"}.get(model, _FORMAT_EXT["vtk"])
 
 
-def _vtk_blocker(loaded, ext):
+def _vtk_blocker(cut, ext):
     """Why this result cannot be written to `ext`, or None if it can."""
-    model, reason = _vtk_model(loaded)
+    model, reason = _vtk_model(cut)
     if reason:
         return reason
     allowed = _VTK_MODELS.get(ext, ())
@@ -378,22 +375,22 @@ def _vtk_blocker(loaded, ext):
     return None
 
 
-def _write_vtk(out, loaded, stamp):
+def _write_vtk(out, cut, stamp):
     """Write the result as VTK, choosing the dataset type from the extension.
 
     Grid arrays are raveled Fortran-order because VTK numbers points with x
     fastest, while the pipeline's axes are (x, y, z) = (0, 1, 2). Origin and
-    spacing come from `loaded.geometry`, which materialize() has already shifted
+    spacing come from `cut.geometry`, which materialize() has already shifted
     to account for any crop or stride — that is what puts a cropped block in the
     right place in world space. A result with no geometry is written in index
     space, which is a real vtkImageData and not an invented origin."""
     import pyvista as pv
     ext = os.path.splitext(out)[1].lower()
-    model, _ = _vtk_model(loaded)
-    geom = loaded.geometry
+    model, _ = _vtk_model(cut)
+    geom = cut.geometry
 
     if model in ("uniform", "structured"):
-        shape = np.asarray(next(iter(loaded.data.values()))).shape
+        shape = np.asarray(next(iter(cut.data.values()))).shape
         if model == "uniform":
             placed = isinstance(geom, geo.Uniform)
             mesh = pv.ImageData(dimensions=shape,
@@ -408,17 +405,17 @@ def _write_vtk(out, loaded, stamp):
         if model == "uniform" and ext == ".vts":
             # A uniform grid asked for as .vts: the same points, listed.
             mesh = mesh.cast_to_structured_grid()
-        for name, arr in loaded.data.items():
+        for name, arr in cut.data.items():
             # NaNs from a grid threshold are written through: VTK understands
             # them and ParaView renders them as blanked.
             mesh.point_data[name] = np.ascontiguousarray(
                 np.asarray(arr).ravel(order="F"))
     else:
-        px, py, pz = loaded.positions
-        pts = np.column_stack([np.asarray(loaded.data[p], dtype=np.float64)
+        px, py, pz = cut.positions
+        pts = np.column_stack([np.asarray(cut.data[p], dtype=np.float64)
                                for p in (px, py, pz)])
         mesh = pv.PolyData(pts)
-        for name, arr in loaded.data.items():
+        for name, arr in cut.data.items():
             mesh.point_data[name] = np.ascontiguousarray(np.asarray(arr))
 
     # Field data is arrays not tied to points or cells — where a VTK dataset
@@ -444,7 +441,7 @@ def _write_vtk(out, loaded, stamp):
         # Sieve reads the file back in those cells (a viewer just draws it).
         mesh.field_data["sieve_in_cells"] = np.array([1], dtype=np.int8)
 
-    blob, _ = (None, {}) if ext == ".vtk" else _prov_blob(loaded, stamp, ascii=True)
+    blob, _ = (None, {}) if ext == ".vtk" else _prov_blob(cut, stamp, ascii=True)
     if blob is not None:
         mesh.field_data[PROV_KEY] = np.array([blob])
         if ext != ".vtkhdf":
@@ -493,16 +490,17 @@ def _vtkhdf_attach(out, blob, stamp):
 # ---------------------------------------------------------------------------
 # A netCDF-4 file IS an HDF5 file — the library adds a convention on top (named
 # dimensions, _NCProperties, the `history` attribute), it does not change the
-# container, and h5py still reads the result. `.nc` is therefore an explicit
-# conversion target only: it is deliberately absent from _FILETYPE_FORMAT,
-# because with no netCDF reader there is no source whose format it could
-# preserve. `.hdf5` keeps going through h5py.
+# container, and h5py still reads the result. `.nc` is an explicit conversion
+# target only: it is deliberately absent from _FILETYPE_FORMAT, because the
+# netCDF reader reads netCDF-3 and this writer writes netCDF-4, so preserving
+# a netCDF source's format is not what it would do. `.hdf5` keeps going
+# through h5py.
 
-def _netcdf_blocker(loaded):
+def _netcdf_blocker(cut):
     """Why this result cannot be written as netCDF-4, or None if it can. Checks
     about the RESULT first, about this MACHINE last — the same order
     _genericio_blocker uses, and for the same reason."""
-    model, reason = _vtk_model(loaded)      # same grid/points inference
+    _, reason = _vtk_model(cut)          # same grid/points inference
     if reason:
         return reason
     try:
@@ -524,17 +522,17 @@ def _nc_name(name, taken):
     return out
 
 
-def _write_netcdf4(out, loaded, stamp):
+def _write_netcdf4(out, cut, stamp):
     """Write as netCDF-4: named dimensions, coordinate variables where geometry
     is known, and the provenance record as conventional attributes."""
     from netCDF4 import Dataset
-    blob, flat = _prov_blob(loaded, stamp)
-    model, _ = _vtk_model(loaded)
-    geom = loaded.geometry
+    blob, flat = _prov_blob(cut, stamp)
+    model, _ = _vtk_model(cut)
+    geom = cut.geometry
 
     with Dataset(out, "w", format="NETCDF4") as ds:
         if model == "uniform":
-            shape = np.asarray(next(iter(loaded.data.values()))).shape
+            shape = np.asarray(next(iter(cut.data.values()))).shape
             # Axis order is Sieve's own (x is axis 0), NOT CF's slowest-first.
             # The file has to agree with the region(x=...) that produced it;
             # silently transposing would make the record describe a different
@@ -568,12 +566,12 @@ def _write_netcdf4(out, loaded, stamp):
                     ds.sieve_in_cells = np.int8(1)
             dims = axes
         else:
-            n = len(next(iter(loaded.data.values())))
+            n = len(next(iter(cut.data.values())))
             ds.createDimension("particles", int(n))
             dims = ("particles",)
 
         taken = set(ds.variables)
-        for name, arr in loaded.data.items():
+        for name, arr in cut.data.items():
             arr = np.asarray(arr)
             vname = _nc_name(name, taken)
             taken.add(vname)
@@ -629,14 +627,14 @@ def _resolve(path, source_filetype):
     return fmt, out, False
 
 
-def _stamp(loaded, out, fmt, step=None, degraded_from=None):
-    """The Stamp for writing `loaded` to `out`: its provenance record (None
+def _stamp(cut, out, fmt, step=None, degraded_from=None):
+    """The Stamp for writing `cut` to `out`: its provenance record (None
     whenever no run is open — which is what keeps the remote reducer, and any
     direct library call, from emitting records about transient files) and, in
     a series, its timestep."""
     try:
         from vislang.runtime import provenance
-        rec = provenance.record(loaded, out, fmt, step=step,
+        rec = provenance.record(cut, out, fmt, step=step,
                                 degraded_from=degraded_from)
     except Exception:
         rec = None                    # provenance must never break a save
@@ -704,11 +702,11 @@ def read_embedded(path):
     return None
 
 
-def save_loaded(loaded, path):
+def save_cut(cut, path):
     """Write one Cut to `path`, preserving its source's format (or
-    honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf extension on the
+    honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf/.nc extension on the
     path). Returns the path."""
-    filetype = getattr(loaded, "filetype", None)
+    filetype = cut.filetype
     fmt, out, explicit = _resolve(path, filetype)
     note = ""
     degraded = None            # the format we wanted, when we had to fall back
@@ -721,8 +719,8 @@ def save_loaded(loaded, path):
         if not explicit:
             # Preserving a VTK source: name the file after what the result is
             # (.vts for listed points, .vtp for a point set), not always .vti.
-            out = path + _vtk_default_ext(loaded)
-        blocker = _vtk_blocker(loaded, os.path.splitext(out)[1].lower())
+            out = path + _vtk_default_ext(cut)
+        blocker = _vtk_blocker(cut, os.path.splitext(out)[1].lower())
         if blocker is not None:
             if explicit:
                 raise ValueError(f"cannot write {out} as VTK: {blocker}")
@@ -730,17 +728,17 @@ def save_loaded(loaded, path):
             fmt, out, _ = _resolve(path, "npz")
             note = f" (cannot write VTK: {blocker}; wrote npz)"
     elif fmt == "genericio":
-        blocker = _genericio_blocker(loaded)
+        blocker = _genericio_blocker(cut)
         if blocker is None:
             try:
                 # GenericIO returns here, before the shared tail below — which is
                 # why provenance is handled at BOTH exits. A hook placed only
                 # after the writer dispatch would miss the one format that has no
                 # in-file slot at all.
-                stamp = _stamp(loaded, out, "genericio")
-                _write_genericio(out, loaded, stamp)
+                stamp = _stamp(cut, out, "genericio")
+                _write_genericio(out, cut, stamp)
                 extra = _finish_provenance(stamp, out)
-                print(f"[save] wrote {len(loaded.data)} array(s) as genericio "
+                print(f"[save] wrote {len(cut.data)} array(s) as genericio "
                       f"-> {out}{extra}")
                 return out
             except Exception as e:
@@ -752,14 +750,14 @@ def save_loaded(loaded, path):
         degraded = "GenericIO"
         fmt, out, _ = _resolve(path, "npz")            # degrade, saying why
         note = f" (cannot write GenericIO: {blocker}; wrote npz)"
-    stamp = _stamp(loaded, out, fmt, degraded_from=degraded)
-    _WRITERS[fmt](out, loaded, stamp)
+    stamp = _stamp(cut, out, fmt, degraded_from=degraded)
+    _WRITERS[fmt](out, cut, stamp)
     note += _finish_provenance(stamp, out)
-    print(f"[save] wrote {len(loaded.data)} array(s) as {fmt} -> {out}{note}")
+    print(f"[save] wrote {len(cut.data)} array(s) as {fmt} -> {out}{note}")
     return out
 
 
-def _series_format(path, source_filetype, loadeds):
+def _series_format(path, source_filetype, cuts):
     """(fmt, out_dir, ext, note, degraded) for a sink that writes many files —
     a timeseries, or named boxes. Format follows the SAME rule as the single-file
     case — an extension the caller wrote wins, else the source's format is
@@ -783,14 +781,14 @@ def _series_format(path, source_filetype, loadeds):
         note = f" (no writer for {source_filetype}; wrote npz)"
     elif fmt in ("genericio", "vtk"):
         if fmt == "genericio":
-            label_fmt, checks = "GenericIO", (_genericio_blocker(l) for l in loadeds)
+            label_fmt, checks = "GenericIO", (_genericio_blocker(c) for c in cuts)
         else:
             # Preserving a VTK series: name the files after what the result
             # actually is, so a point-cloud series round-trips as .vtp rather
             # than failing against the .vti default and degrading to npz.
             if not explicit:
-                ext = _vtk_default_ext(loadeds[0])
-            label_fmt, checks = "VTK", (_vtk_blocker(l, ext) for l in loadeds)
+                ext = _vtk_default_ext(cuts[0])
+            label_fmt, checks = "VTK", (_vtk_blocker(c, ext) for c in cuts)
         # One format for the WHOLE output: if any file cannot be written the
         # set degrades together, rather than becoming a mixed bag or leaving a
         # half-converted folder behind.
@@ -808,14 +806,14 @@ def _write_series(per_step, path, fmt, ext, degraded):
     """Write one series folder: `timestep#N<ext>` per step plus the folder's
     provenance record. Returns the record's companion path, or None."""
     os.makedirs(path, exist_ok=True)
-    for label, loaded in per_step:
+    for label, cut in per_step:
         step_out = os.path.join(path, f"timestep#{label}{ext}")
         # Each step embeds its own record where the format allows, so a single
         # file lifted out of the folder still carries one. Where it cannot
         # (GenericIO), the folder record below lists the step: a companion file
         # per step would be enumerated by timeseries discovery.
-        _WRITERS[fmt](step_out, loaded,
-                      _stamp(loaded, step_out, fmt, step=label, degraded_from=degraded))
+        _WRITERS[fmt](step_out, cut,
+                      _stamp(cut, step_out, fmt, step=label, degraded_from=degraded))
     # Plus ONE folder-level record, naming every step in and out.
     from vislang.runtime import provenance
     return provenance.write_sidecar(
@@ -888,7 +886,7 @@ def save_timeseries(per_step, path, source_filetype):
     than swallowed — unlike the single-file case, degrading halfway would leave
     a half-converted folder."""
     fmt, path, ext, note, degraded = _series_format(
-        path, source_filetype, [l for _, l in per_step])
+        path, source_filetype, [c for _, c in per_step])
     side = _write_series(per_step, path, fmt, ext, degraded)
     if side:
         note += f"; provenance -> {os.path.basename(side)}"
@@ -905,11 +903,11 @@ def save_tagged_series(per_tag, path, source_filetype):
     `<dir>/<tag>/timestep#N.<ext>` — each tag folder a valid timeseries that
     source() reads back, holding only the timesteps that tag's box exists at —
     plus, for .vti/.vts/.vtp, `<dir>/<dir>.pvd` indexing every tag for ParaView.
-    `per_tag` is [(tag, [(label, loaded)])]. Format as for one series, decided
+    `per_tag` is [(tag, [(label, cut)])]. Format as for one series, decided
     once for every tag. Returns `<dir>`."""
     from vislang.runtime import provenance
     fmt, root, ext, note, degraded = _series_format(
-        path, source_filetype, [l for _, steps in per_tag for _, l in steps])
+        path, source_filetype, [c for _, steps in per_tag for _, c in steps])
     os.makedirs(root, exist_ok=True)
     entries, n = [], 0
     for tag, per_step in per_tag:
@@ -928,18 +926,18 @@ def save_tagged_series(per_tag, path, source_filetype):
 def save_tagged(per_tag, path, source_filetype):
     """Named boxes on one file: `<dir>/<tag>.<ext>` per tag (each carrying its
     own provenance record), plus, for .vti/.vts/.vtp, `<dir>/<dir>.pvd` so ParaView
-    opens every box at once. `per_tag` is [(tag, loaded)]. One format for every
+    opens every box at once. `per_tag` is [(tag, cut)]. One format for every
     tag, decided before anything is written. Returns `<dir>`."""
     from vislang.runtime import provenance
     fmt, root, ext, note, degraded = _series_format(
-        path, source_filetype, [l for _, l in per_tag])
+        path, source_filetype, [c for _, c in per_tag])
     os.makedirs(root, exist_ok=True)
     extra = ""
-    for tag, loaded in per_tag:
+    for tag, cut in per_tag:
         out = os.path.join(root, f"{tag}{ext}")
         with provenance.for_tag(tag):
-            stamp = _stamp(loaded, out, fmt, degraded_from=degraded)
-            _WRITERS[fmt](out, loaded, stamp)
+            stamp = _stamp(cut, out, fmt, degraded_from=degraded)
+            _WRITERS[fmt](out, cut, stamp)
             extra = _finish_provenance(stamp, out) or extra
     pvd = _write_pvd(root, [(None, tag, f"{tag}{ext}") for tag, _ in per_tag], ext)
     if pvd:

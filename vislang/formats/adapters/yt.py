@@ -8,17 +8,17 @@ from vislang.formats.schema import Schema, Variable
 
 
 class YTAdapter(FormatAdapter):
-    """Broad fallback for simulation data. yt.load() sniffs the file against its
-    frontends (Enzo, FLASH, Gadget, RAMSES, AREPO, Athena, ...) and returns the
-    right dataset object. Registered last: specific adapters win first; yt
-    catches everything else it recognizes.
+    """Simulation data in any format yt recognizes: yt.load() sniffs the file
+    against its frontends (Enzo, FLASH, Gadget, RAMSES, AREPO, Athena, ...).
+    Asked first, so a simulation file is read with its proper fields; the
+    magic-byte readers take what yt does not claim.
     """
 
     name = "yt"
 
     def __init__(self):
-        # Cache (ds, field_lookup, covering) per (filepath, want_grid) so load()
-        # doesn't re-run yt.load() once per variable.
+        # (ds, field_lookup, covering) per (filepath, want_grid), so reading
+        # several variables doesn't re-run yt.load() for each.
         self._ctx_cache = {}
 
     @staticmethod

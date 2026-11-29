@@ -30,7 +30,7 @@ class HDF5Adapter(FormatAdapter):
         # not. Try the binding path — it reuses a FROZEN, verified binding for
         # this schema. Fall back to a flat generic listing if none is cached; a
         # new binding is created only via the submit_binding handshake (the
-        # session model proposes, verify_binding validates). No API is involved.
+        # session model proposes, verify_binding validates).
         #   VISLANG_NO_BINDING=1  -> always the generic listing (ignore bindings)
         # (bind_hdf5 is frozen-or-None regardless; the remote reducer relies on
         # that to stay model-free yet name-consistent with the local planner.)
@@ -41,8 +41,6 @@ class HDF5Adapter(FormatAdapter):
             bound = schema_binding.bind_hdf5(filepath)
             if bound is not None:
                 return bound
-        except ImportError:
-            pass  # h5py not available — expected; use generic listing
         except Exception as e:
             # A real error in the binding path — don't mask it silently.
             import sys

@@ -1,6 +1,6 @@
 """Tier-1 fallback: derive a reader for a file no registered adapter claims.
 
-Reached only after the built-in readers (yt / VTK / HDF5 / netCDF-3 / FITS / GenericIO) and any
+Reached only after the built-in readers (adapters.REGISTRY) and any
 previously-frozen generated adapters all decline. Generation is a HANDSHAKE with
 the session model — the LLM already driving this MCP session — so there is no
 second API/model and no API key:
@@ -13,17 +13,16 @@ second API/model and no API key:
        functions only:
            inspect(filepath)              -> metadata dict
            read_array(filepath, location) -> one full numpy array
-       It never writes load(): all selection/subsampling/orchestration is the
-       framework's universal load, shared by every reader. The wrapper turns
-       inspect()'s dict into a Schema — the format boundary — and downstream
-       logic is format-blind.
+       read_array returns whole arrays; the base read_part cuts them to the
+       ReadRequest. The wrapper turns inspect()'s dict into a Schema — the
+       format boundary — and downstream logic is format-blind.
     3. the model calls the `submit_adapter` tool -> conform_and_freeze() here:
        exec the module, run inspect() on the real file and validate the result,
        then read_array() on the first variable and check it returns real data.
     4. on success the module is frozen to generated_adapters/<ext>.py and
-       registered, so the next file of this format skips the model entirely (it
-       becomes Tier 0). On failure the violation is raised back so the model can
-       fix it and resubmit — the old retry loop is now the conversation itself.
+       registered, so the next file of this format is read without the model.
+       On failure the violation is raised back so the model can fix it and
+       resubmit.
 
 The model never hand-parses raw bytes — it only identifies the format and wires
 up a trusted, installed reader library. Trust comes from the conformance run in
@@ -210,7 +209,7 @@ def _wrap_and_register(mod, fallback_ext=None):
         exts.append(fallback_ext)
 
     # Unique registry name: two formats claiming the same FILETYPE must not
-    # silently shadow each other (the name is also the load() routing key).
+    # silently shadow each other (SourceInfo.filetype routes reads back to it).
     name = f"{filetype} (LLM)"
     if name in _adapters._GENERATED_BY_NAME and fallback_ext:
         name = f"{filetype}{fallback_ext} (LLM)"
@@ -265,7 +264,7 @@ def conform_and_freeze(filepath, module_code):
     _validate_inspect(result)
     var, arr = _check_read_array(mod, filepath, result)
 
-    # Success — freeze the source and register the adapter (Tier 0 hereafter).
+    # Success — freeze the source and register the adapter.
     os.makedirs(GENERATED_ADAPTERS_DIR, exist_ok=True)
     cache_path = _cache_path_for(filepath)
     with open(cache_path, "w") as f:

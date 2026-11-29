@@ -31,7 +31,7 @@ class VTKAdapter(FormatAdapter):
 
     Inspect of an XML StructuredGrid / RectilinearGrid is metadata only: VTK's
     XML parser reads the header (types, extent, array names and types), not the
-    arrays. Other kinds are inspected from a full read, as before.
+    arrays. Other kinds are inspected from a full read.
 
     No strided pushdown yet: the XML readers can do it via UpdateExtent, but we
     read whole arrays and slice, so supports_strided_read stays False."""
@@ -71,10 +71,9 @@ class VTKAdapter(FormatAdapter):
         return ext in cls._EXTENSIONS
 
     @classmethod
-    def capabilities_for(cls, dataset_info):
-        """Per-file flags: column pushdown only where the read selects arrays."""
-        attrs = getattr(dataset_info, 'attributes', None) or {}
-        return {"column_pushdown": bool(attrs.get('vtk_appended'))}
+    def capabilities_for(cls, info):
+        """Column pushdown only where the read selects arrays."""
+        return {"column_pushdown": bool(info.attributes.get('vtk_appended'))}
 
     @staticmethod
     def _is_vtkhdf(filepath):

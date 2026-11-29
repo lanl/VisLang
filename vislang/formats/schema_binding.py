@@ -32,7 +32,7 @@ from vislang.formats.schema import Schema, Variable
 def _bindings_dir():
     """Where frozen HDF5 bindings live — resolved lazily so a runtime env
     override (VISLANG_BINDING_CACHE / VISLANG_HOME) is honored. Consolidated
-    under <repo>/.vislang/bindings by default (see vislang_paths)."""
+    under <repo>/.vislang/bindings by default (vislang/runtime/paths.py)."""
     from vislang.runtime.paths import bindings_dir
     return bindings_dir()
 
@@ -348,9 +348,9 @@ def bind_hdf5(filepath):
     """Return the Schema a FROZEN binding gives this file, or None to let
     the caller fall back to the generic flat listing.
 
-    There is no automatic proposer anymore: a new binding is created only through
-    the `submit_binding` handshake (verify_and_freeze_binding), where the session
-    model proposes and the deterministic oracle verifies. Behavior here is always
+    A new binding is created only through the `submit_binding` handshake
+    (verify_and_freeze_binding), where the session model proposes and the
+    deterministic oracle verifies. Behavior here is always
     frozen-or-None — no model is ever called — so both the local planner and the
     remote reducer stay deterministic and name-consistent."""
     schema = extract_schema(filepath)

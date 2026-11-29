@@ -668,7 +668,6 @@ def _reduce_estimate(src, key, schema, missing, conn, steps, narrowing=None,
     when `catalog` holds some for `sid`; `points` adds the grid positions that
     cross with the cut."""
     from vislang.interpreter.estimate import estimate_plan_cost, format_plan_estimate
-    from vislang.formats.inspect import _dims_from_json
     from vislang.interpreter.narrowing import Narrowing, AxisRange
 
     try:
@@ -676,8 +675,7 @@ def _reduce_estimate(src, key, schema, missing, conn, steps, narrowing=None,
     except Exception:
         net_bw = None
 
-    dims = _dims_from_json((schema or {}).get("dimensions") or {})
-    grid = dims.get("grid")
+    grid = SourceInfo.from_wire(src.uri, schema).grid if schema else None
     variables = list((schema or {}).get("variables") or [])
     wire_vars = list(missing) if missing else variables
 

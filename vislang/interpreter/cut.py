@@ -18,7 +18,7 @@ class Cut:
     data: dict
     variables: list
     positions: tuple | None = None
-    geometry: dict | None = None
+    geometry: object = None       # formats/geometry.py
     attributes: dict = field(default_factory=dict)
     # Set only by compress(): its report, and each variable's compressed HDF5 bytes.
     compression_info: dict | None = None

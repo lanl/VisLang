@@ -1779,8 +1779,8 @@ def _save(loaded, path):
     (HDF5, npz, GenericIO today; npz otherwise). The output format follows the
     path's extension when it is a known one (.npz/.h5/.hdf5/.gio), else the
     source's original format."""
-    from vislang.output.save import save_loaded
-    return save_loaded(loaded, path)
+    from vislang.output.save import save_cut
+    return save_cut(loaded, path)
 
 
 def format_result(result):

@@ -113,14 +113,14 @@ def test_blockers():
 
     # A grid from a GenericIO-typed source degrades to npz, saying why.
     grid = loaded_info("GenericIO", {"rho": np.zeros((4, 4, 4), np.float32)}, PHYS)
-    out = save_mod.save_loaded(grid, os.path.join(TMP, "grid_degrade"))
+    out = save_mod.save_cut(grid, os.path.join(TMP, "grid_degrade"))
     check("degrade_to_npz_writes_npz", out.endswith(".npz") and os.path.exists(out))
     with np.load(out) as z:
         check("degrade_to_npz_keeps_data", z["rho"].shape == (4, 4, 4))
 
     # An explicit .gio is a request, not a default: it raises instead.
     try:
-        save_mod.save_loaded(grid, os.path.join(TMP, "grid.gio"))
+        save_mod.save_cut(grid, os.path.join(TMP, "grid.gio"))
         check("explicit_gio_raises_on_unwritable", False, "no error raised")
     except ValueError as e:
         check("explicit_gio_raises_on_unwritable", "GenericIO" in str(e), str(e))
@@ -132,15 +132,15 @@ def test_blockers():
 def test_other_formats():
     import h5py
     grid = {"rho": np.arange(64, dtype=np.float32).reshape(4, 4, 4)}
-    out = save_mod.save_loaded(loaded_info("HDF5", grid), os.path.join(TMP, "h5_pres"))
+    out = save_mod.save_cut(loaded_info("HDF5", grid), os.path.join(TMP, "h5_pres"))
     check("hdf5_source_preserved", out.endswith(".hdf5"))
     with h5py.File(out, "r") as f:
         check("hdf5_source_data_kept", np.array_equal(f["rho"][...], grid["rho"]))
 
-    out = save_mod.save_loaded(loaded_info("npz", grid), os.path.join(TMP, "npz_pres"))
+    out = save_mod.save_cut(loaded_info("npz", grid), os.path.join(TMP, "npz_pres"))
     check("npz_source_preserved", out.endswith(".npz"))
 
-    out = save_mod.save_loaded(loaded_info("FITS", grid), os.path.join(TMP, "fits_fallback"))
+    out = save_mod.save_cut(loaded_info("FITS", grid), os.path.join(TMP, "fits_fallback"))
     check("no_writer_falls_back_to_npz", out.endswith(".npz") and os.path.exists(out))
 
 

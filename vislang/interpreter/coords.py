@@ -17,7 +17,7 @@ file Sieve placed among its source's cells (a cut of a grid with no geometry,
 whose cell 100 is its array index 0) are shifted and scaled to the file's own
 indices; plain cells are already array indices. Everything downstream —
 lowering, the static bounds check, the extent catalog's keys, the plan shipped
-to a remote — then sees array indices on grids, exactly as before. A grid
+to a remote — then sees array indices on grids. A grid
 region leaves this module in "index" or, when this side cannot place it (a
 structured grid whose points are bulk data it may not read, or a remote schema
 that predates geometry), as written for the side that reads the file.

@@ -219,9 +219,8 @@ def _inspect_remote(uri, positions=None, allow_fetch=True):
 
 def schema_unavailable_text(e):
     """The report for a schema that only a whole-file copy could read."""
-    size = getattr(e, "size", None)
     return (f"SCHEMA UNAVAILABLE: {e}"
-            + (f" The file is {size / 1024 ** 2:,.1f} MiB." if size else "")
+            + (f" The file is {e.size / 1024 ** 2:,.1f} MiB." if e.size else "")
             + " Inspecting it would copy the whole file here; inspect again with "
               "allow_fetch=True only if the user approves that copy.")
 
@@ -230,12 +229,6 @@ def _inspect_via_fetch(uri, positions):
     """Fallback: pull the whole file (planner._fetch_remote) and inspect locally."""
     from vislang.interpreter.planner import _fetch_remote
     return inspect_file(_fetch_remote(uri), positions=positions)
-
-
-def _dims_from_json(dims):
-    """JSON turns grid tuples into lists; restore tuples (region/subsample and
-    the cost estimate expect a shape tuple for 'grid')."""
-    return {k: (tuple(v) if isinstance(v, list) else v) for k, v in (dims or {}).items()}
 
 
 def _build_remote_info(uri, meta, positions):

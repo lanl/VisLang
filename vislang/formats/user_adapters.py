@@ -5,7 +5,7 @@ subclass with `can_handle`, `inspect`, and `read` (or `read_part`). It lives in
 `paths.user_adapters_dir()`, is asked before Sieve's own readers, and takes a
 file only when its own `can_handle` says so. There is no verification gate: the
 person who wrote the reader vouches for it, as they would for an edit to
-`adapters.py`. (The gate stays on the model's route, `submit_adapter`.)
+Sieve's own readers (formats/adapters/). (The gate stays on the model's route, `submit_adapter`.)
 `sieve adapter test FILE` is the check a user runs when they want one.
 
     installed()            -> classes, in the order they are asked

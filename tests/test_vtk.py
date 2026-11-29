@@ -163,7 +163,7 @@ def test_roundtrip():
 
     shape = (3, 4, 5)
     info = grid_info(shape, geo.uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)))
-    out = save_mod.save_loaded(info, os.path.join(TMP, "grid.vti"))
+    out = save_mod.save_cut(info, os.path.join(TMP, "grid.vti"))
     check("vti_written", out.endswith(".vti") and os.path.exists(out))
 
     back = pv.read(out)
@@ -175,13 +175,13 @@ def test_roundtrip():
     check("vti_values_roundtrip", np.array_equal(got, info.data["rho"]))
 
     # No geometry -> index space, which is a real ImageData, not an invented origin.
-    plain = save_mod.save_loaded(grid_info(shape), os.path.join(TMP, "plain.vti"))
+    plain = save_mod.save_cut(grid_info(shape), os.path.join(TMP, "plain.vti"))
     b2 = pv.read(plain)
     check("vti_no_geometry_is_index_space",
           tuple(b2.origin) == (0.0, 0.0, 0.0) and tuple(b2.spacing) == (1.0, 1.0, 1.0))
 
     pts = point_info(6)
-    outp = save_mod.save_loaded(pts, os.path.join(TMP, "cloud.vtp"))
+    outp = save_mod.save_cut(pts, os.path.join(TMP, "cloud.vtp"))
     bp = pv.read(outp)
     check("vtp_point_count", bp.n_points == 6, bp.n_points)
     check("vtp_coords_roundtrip",
@@ -189,7 +189,7 @@ def test_roundtrip():
     check("vtp_scalar_roundtrip",
           np.allclose(np.asarray(bp.point_data["rho"]), pts.data["rho"]))
 
-    outh = save_mod.save_loaded(grid_info(shape), os.path.join(TMP, "grid.vtkhdf"))
+    outh = save_mod.save_cut(grid_info(shape), os.path.join(TMP, "grid.vtkhdf"))
     bh = pv.read(outh)
     check("vtkhdf_roundtrip", tuple(bh.dimensions) == shape, bh.dimensions)
 
@@ -235,7 +235,7 @@ def test_roi_alignment():
     check("materialize_scales_spacing",
           loaded.geometry.spacing == (4.0, 2.0, 2.0), loaded.geometry)
 
-    out = save_mod.save_loaded(loaded, os.path.join(TMP, "roi.vti"))
+    out = save_mod.save_cut(loaded, os.path.join(TMP, "roi.vti"))
     back = pv.read(out)
     check("roi_vti_origin_is_the_cut", tuple(back.origin) == (104.0, 200.0, 300.0),
           back.origin)
@@ -259,7 +259,7 @@ def test_degrade_and_series():
 
     # Explicit extension that cannot hold the result: a request, so it raises.
     try:
-        save_mod.save_loaded(point_info(), os.path.join(TMP, "cloud.vti"))
+        save_mod.save_cut(point_info(), os.path.join(TMP, "cloud.vti"))
         check("explicit_vti_raises_on_points", False, "no error raised")
     except ValueError as e:
         check("explicit_vti_raises_on_points", "resampling" in str(e), str(e))
@@ -267,7 +267,7 @@ def test_degrade_and_series():
     # A VTK-typed source whose result VTK cannot hold degrades with a reason.
     mixed = grid_info(filetype="VTK")
     mixed.data["flat"] = np.zeros(4, dtype=np.float32)
-    out = save_mod.save_loaded(mixed, os.path.join(TMP, "mixed_degrade"))
+    out = save_mod.save_cut(mixed, os.path.join(TMP, "mixed_degrade"))
     check("degrade_to_npz", out.endswith(".npz") and os.path.exists(out))
 
     # A series converts when the path carries an extension, and the folder is
