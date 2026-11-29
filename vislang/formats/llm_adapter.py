@@ -236,7 +236,6 @@ def load_cached_adapters():
         except Exception as e:
             _say(f"Skipping cached adapter {path}: {type(e).__name__}: {e} "
                  f"(delete it to regenerate)")
-            continue
 
 
 def conform_and_freeze(filepath, module_code):

@@ -304,7 +304,7 @@ _VTK_MODELS = {".vti": ("uniform",), ".vts": ("structured", "uniform"),
                ".vtkhdf": ("uniform", "structured", "points")}
 
 
-def _vtk_model(cut):
+def _layout(cut):
     """(model, reason): 'uniform', 'structured' or 'points' for this result,
     else None + why.
 
@@ -347,14 +347,14 @@ def _vtk_default_ext(cut):
     (preserving a VTK source). A point set wants .vtp, a grid .vti; an
     undecidable result falls back to the table default and the blocker then
     reports why it cannot be written."""
-    model, _ = _vtk_model(cut)
+    model, _ = _layout(cut)
     return {"points": ".vtp", "uniform": ".vti",
             "structured": ".vts"}.get(model, _FORMAT_EXT["vtk"])
 
 
 def _vtk_blocker(cut, ext):
     """Why this result cannot be written to `ext`, or None if it can."""
-    model, reason = _vtk_model(cut)
+    model, reason = _layout(cut)
     if reason:
         return reason
     allowed = _VTK_MODELS.get(ext, ())
@@ -386,7 +386,7 @@ def _write_vtk(out, cut, stamp):
     space, which is a real vtkImageData and not an invented origin."""
     import pyvista as pv
     ext = os.path.splitext(out)[1].lower()
-    model, _ = _vtk_model(cut)
+    model, _ = _layout(cut)
     geom = cut.geometry
 
     if model in ("uniform", "structured"):
@@ -500,7 +500,7 @@ def _netcdf_blocker(cut):
     """Why this result cannot be written as netCDF-4, or None if it can. Checks
     about the RESULT first, about this MACHINE last — the same order
     _genericio_blocker uses, and for the same reason."""
-    _, reason = _vtk_model(cut)          # same grid/points inference
+    _, reason = _layout(cut)          # same grid/points inference
     if reason:
         return reason
     try:
@@ -527,7 +527,7 @@ def _write_netcdf4(out, cut, stamp):
     is known, and the provenance record as conventional attributes."""
     from netCDF4 import Dataset
     blob, flat = _prov_blob(cut, stamp)
-    model, _ = _vtk_model(cut)
+    model, _ = _layout(cut)
     geom = cut.geometry
 
     with Dataset(out, "w", format="NETCDF4") as ds:

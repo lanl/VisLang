@@ -1,6 +1,6 @@
 """The interpreter/planner — it turns an AST chain into physical ops.
 
-A spec builds AST nodes (dsl_forms); after exec, run_pipeline hands each
+A spec builds AST nodes (vislang/dsl/forms.py); after exec, run_pipeline hands each
 registered sink here. plan_pipeline walks the chain source->sink, inspects the
 source for its schema, static-checks the request (raising BEFORE any bulk read),
 lowers the forms onto the physical layer, and executes.
@@ -298,7 +298,7 @@ def _grid_ranges(region_nodes, subsample_nodes, grid):
     compose order-free by convention (the stride anchors at the crop start).
     `grid` is the grid shape (info.grid); the extent catalog reuses
     this same routine to key cached grid extents, so a cached slice is identical
-    to a fresh remote reduce (my_catalog._fuse_forms)."""
+    to a fresh remote reduce (remote/catalog.py)."""
     if not (region_nodes or subsample_nodes):
         return None
     if not grid:

@@ -1,5 +1,13 @@
-import numpy as np
+"""compress(): error-bounded lossy compression of a Cut's variables.
+
+Each variable is round-tripped through an in-memory HDF5 file with the SPERR
+(float) or Zstd (integer) filter, and the Cut carries the decompressed values
+plus a report of the ratio and error each variable got.
+"""
+
 import copy
+
+import numpy as np
 
 
 def compress(
@@ -21,11 +29,8 @@ def compress(
                         'precision': 16 or 32 for float16/float32 casting
         mode:         'auto' | 'absolute' | 'relative' | 'precision'
 
-    Returns:
-        A new Cut with:
-          .data[var]             — decompressed numpy arrays (ready to use)
-          .compressed_bytes[var] — raw in-memory HDF5 bytes (ready to write to disk)
-          .compression_info      — ratios, errors, methods per variable
+    Returns a new Cut whose .data holds the decompressed values and whose
+    .compression_info reports each variable's ratio, error and method.
     """
     if cut.filetype != 'HDF5':
         raise ValueError(
@@ -37,15 +42,13 @@ def compress(
     if not cut.data:
         raise ValueError("compress() needs data read by a spec; there is none here.")
 
-    if not isinstance(variables, list):
-        variables = list(variables)
+    variables = list(variables)
 
     invalid = set(variables) - set(cut.data.keys())
     if invalid:
         raise ValueError(f"Variables not found in dataset: {invalid}")
 
     compressed = copy.deepcopy(cut)
-    compressed.compressed_bytes = {}
     compressed.compression_info = {
         'compressed': True,
         'variables': {},
@@ -64,13 +67,11 @@ def compress(
         if mode == 'auto':
             print(f"{var}: auto-selected '{var_mode}' mode")
 
-        compressed_data, compressed_bytes, metadata = _compress_variable(
+        compressed_data, metadata = _compress_variable(
             original_data, error_bound, var_mode, var
         )
 
         compressed.data[var] = compressed_data
-        if compressed_bytes is not None:
-            compressed.compressed_bytes[var] = compressed_bytes
 
         compressed.compression_info['variables'][var] = metadata
         compressed.compression_info['total_original_size_mb'] += metadata['original_size_mb']
@@ -89,8 +90,7 @@ def compress(
 
 def _compress_variable(data, error_bound, mode, var_name):
     """
-    Compress one variable. Returns (decompressed_array, compressed_bytes, metadata).
-    compressed_bytes is None for precision mode (no HDF5 involved).
+    Compress one variable. Returns (decompressed_array, metadata).
     Uses an in-memory HDF5 file (driver='core', backing_store=False).
     """
     import h5py
@@ -118,7 +118,7 @@ def _compress_variable(data, error_bound, mode, var_name):
         metadata['method'] = 'dtype_reduction'
         metadata['compressed_size_mb'] = compressed.nbytes / (1024 ** 2)
         metadata['compression_ratio'] = original_size / metadata['compressed_size_mb']
-        return compressed, None, metadata
+        return compressed, metadata
 
     # Choose filter
     if np.issubdtype(data.dtype, np.floating):
@@ -155,7 +155,7 @@ def _compress_variable(data, error_bound, mode, var_name):
     print(f"   {var_name}: {metadata['compression_ratio']:.1f}x  "
           f"(max error: {metadata['max_absolute_error']:.2e})")
 
-    return compressed_data, compressed_bytes, metadata
+    return compressed_data, metadata
 
 
 def _decide_error_mode(data):
@@ -172,37 +172,9 @@ def _decide_error_mode(data):
     if data_magnitude > 0:
         if data_range / data_magnitude < 10:
             return 'absolute'
-        if data_range / data_magnitude > 100:
-            return 'relative'
 
     return 'relative'
 
 
 def _error_bound_to_psnr(relative_error_bound):
     return 20 * np.log10(1.0 / relative_error_bound)
-
-
-def print_compression_summary(cut):
-    if not (cut.compression_info or {}).get('compressed'):
-        print("Dataset is not compressed")
-        return
-
-    info = cut.compression_info
-    print("\n" + "=" * 70)
-    print("COMPRESSION SUMMARY")
-    print("=" * 70)
-    print(f"\nOverall:")
-    print(f"  Ratio:          {info.get('total_compression_ratio', 0):.2f}x")
-    print(f"  Original size:  {info['total_original_size_mb']:.2f} MB")
-    print(f"  Compressed:     {info['total_compressed_size_mb']:.2f} MB")
-    saved_pct = 100 * (1 - info['total_compressed_size_mb'] / max(info['total_original_size_mb'], 1e-10))
-    print(f"  Saved:          {info['total_original_size_mb'] - info['total_compressed_size_mb']:.2f} MB ({saved_pct:.1f}%)")
-
-    print(f"\nPer-variable:")
-    print(f"  {'Variable':<30} {'Mode':<10} {'Method':<8} {'Ratio':<8} {'Max Error'}")
-    print(f"  {'-'*30} {'-'*10} {'-'*8} {'-'*8} {'-'*12}")
-    for var, meta in info['variables'].items():
-        err = f"{meta.get('max_absolute_error', 0):.2e}" if 'max_absolute_error' in meta else "N/A"
-        print(f"  {var:<30} {meta['mode']:<10} {meta['method']:<8} "
-              f"{meta['compression_ratio']:<8.1f} {err}")
-    print("=" * 70)

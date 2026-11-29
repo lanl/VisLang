@@ -344,31 +344,31 @@ def sample_rows(factor, total):
 # ---------------------------------------------------------------------------
 # The static check: against the schema, before anything is read
 # ---------------------------------------------------------------------------
-def validate_narrowing(info, n):
-    """Raise a clear error for anything `n` asks that the source `info`
+def validate_narrowing(info, narrowing):
+    """Raise a clear error for anything `narrowing` asks that the source `info`
     cannot give. `info` must list every variable, not just the projection:
     a threshold may test a variable that is read for it and then dropped."""
-    if n.grid_ranges is not None:
+    if narrowing.grid_ranges is not None:
         grid = info.grid
-        if not (isinstance(grid, (tuple, list)) and len(grid) == len(n.grid_ranges)):
+        if not (isinstance(grid, (tuple, list)) and len(grid) == len(narrowing.grid_ranges)):
             raise ValueError(f"region/subsample: dataset grid {grid!r} does not have "
-                             f"{len(n.grid_ranges)} axes")
-        for ax, (r, size) in enumerate(zip(n.grid_ranges, grid)):
-            for b in (r.start, r.stop):
+                             f"{len(narrowing.grid_ranges)} axes")
+        for ax, (r, size) in enumerate(zip(narrowing.grid_ranges, grid)):
+            for bound in (r.start, r.stop):
                 # coords.py makes cell bounds whole; this guards any route
                 # that skipped it, so the read never gets a fractional slice.
-                if b is not None and (isinstance(b, bool) or not isinstance(b, int)):
+                if bound is not None and (isinstance(bound, bool) or not isinstance(bound, int)):
                     raise ValueError(f"region axis {ax}: cell bounds must be whole "
                                      f"indices, got [{r.start}:{r.stop}]")
-            a = 0 if r.start is None else r.start
-            b = size if r.stop is None else r.stop
-            if not (0 <= a < b <= size):
-                raise ValueError(f"region axis {ax}: [{a}:{b}] out of bounds 0..{size}")
+            start = 0 if r.start is None else r.start
+            stop = size if r.stop is None else r.stop
+            if not (0 <= start < stop <= size):
+                raise ValueError(f"region axis {ax}: [{start}:{stop}] out of bounds 0..{size}")
             if r.step < 1:
                 raise ValueError(f"subsample axis {ax}: step {r.step} must be >= 1")
 
-    if n.project is not None:
-        missing = set(n.project) - set(info.variables)
+    if narrowing.project is not None:
+        missing = set(narrowing.project) - set(info.variables)
         if missing:
             raise ValueError(f"fields: variables not in dataset: {sorted(missing)}")
 
@@ -388,7 +388,7 @@ def validate_narrowing(info, n):
                 raise ValueError(f"threshold operator {p.op!r} invalid; "
                                  f"one of {list(_COMPARE)}")
 
-    for op in n.post_ops:
+    for op in narrowing.post_ops:
         if isinstance(op, RowMask):
             if op.bbox is not None:
                 check_box()

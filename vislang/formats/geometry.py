@@ -364,7 +364,6 @@ def _bound(v):
 #   Uniform      sieve_origin (3,), sieve_spacing (3,)
 #                + sieve_in_cells (a 0-d marker) for a placement in cells
 #   Curvilinear  sieve_points (nx, ny, nz, 3)
-ARRAY_KEYS = ("sieve_origin", "sieve_spacing", "sieve_in_cells", "sieve_points")
 
 # Between the remote reducer and this side, and in the extent catalog, a cut's
 # geometry is ONE array under this reserved name, so it can be requested,

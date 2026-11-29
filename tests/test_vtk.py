@@ -111,22 +111,22 @@ def test_model_and_blockers():
     check("resolve_vtk_source_preserved",
           save_mod._resolve("out", "VTK") == ("vtk", "out.vti", False))
 
-    check("model_grid_is_uniform", save_mod._vtk_model(grid_info())[0] == "uniform")
-    check("model_columns_are_points", save_mod._vtk_model(point_info())[0] == "points")
+    check("model_grid_is_uniform", save_mod._layout(grid_info())[0] == "uniform")
+    check("model_columns_are_points", save_mod._layout(point_info())[0] == "points")
 
     no_pos = point_info()
     no_pos.positions = None
     check("model_points_need_coords",
-          "coordinate" in save_mod._vtk_model(no_pos)[1])
+          "coordinate" in save_mod._layout(no_pos)[1])
 
     ragged = point_info()
     ragged.data["rho"] = np.zeros(3, dtype=np.float32)
     check("model_rejects_unequal_columns",
-          "unequal" in save_mod._vtk_model(ragged)[1])
+          "unequal" in save_mod._layout(ragged)[1])
 
     mixed = grid_info()
     mixed.data["flat"] = np.zeros(4, dtype=np.float32)
-    check("model_rejects_mixed_rank", "mix" in save_mod._vtk_model(mixed)[1])
+    check("model_rejects_mixed_rank", "mix" in save_mod._layout(mixed)[1])
 
     # A grid cannot be a .vtp and a cloud cannot be a .vti: that is a resampling.
     check("blocker_grid_into_vtp",

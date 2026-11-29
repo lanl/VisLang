@@ -146,12 +146,8 @@ def _serve(html_bytes):
     return f"http://{HOST}:{PORT}/"
 
 
-def url():
-    return f"http://{HOST}:{PORT}/"
-
-
 # ---------------------------------------------------------------------------
-# The render entry point used by the MCP render() verb
+# Volumes
 # ---------------------------------------------------------------------------
 def render_volume(cut, cmap=None, opacity=None):
     """Render every 3-D field in a Cut as a k3d volume and serve
@@ -163,11 +159,8 @@ def render_volume(cut, cmap=None, opacity=None):
     opacity: override the transfer function (k3d flat [t,a,...]); default
              _OPACITY_FN.
     """
-    if not cut.data:
-        raise ValueError("render() needs data read by a spec; there is none here.")
-
     data = cut.data
-    vol_vars = [k for k, v in data.items() if getattr(v, 'ndim', 0) == 3]
+    vol_vars = [k for k, v in data.items() if np.ndim(v) == 3]
     if not vol_vars:
         raise ValueError(
             "No 3-D field found to render as a volume. "
@@ -234,9 +227,6 @@ def render_points(cut, cmap=None, opacity=None):
     Coordinate variables come from cut.positions (resolved by inspect);
     override at inspect with inspect(path, positions=('x','y','z')).
     """
-    if not cut.data:
-        raise ValueError("render() needs data read by a spec; there is none here.")
-
     data = cut.data
     positions = cut.positions
     if positions is None:
@@ -290,7 +280,7 @@ def render_points(cut, cmap=None, opacity=None):
     volume.visible = False      # a soft halo BEHIND the cloud; opt-in, see below
     plot += volume
 
-    # point cloud (every loaded point — thin via subset upstream): ONE LAYER PER
+    # point cloud (every loaded point — thin it with subsample()): ONE LAYER PER
     # scalar, since a k3d point object carries a single `attribute` and so can
     # only be colored by one variable. Every loaded field therefore gets its own
     # layer over the same positions, named "particles: <var>", and the viewer's
@@ -342,16 +332,16 @@ def render(cut, cmap=None, opacity=None):
     cmap:      'green', any matplotlib name, or None (default colormaps).
     opacity:   k3d flat opacity transfer function [t, a, ...]; default sigmoid.
 
-    Renders everything the info holds. To show only part of a dataset, narrow it
+    Renders everything the Cut holds. To show only part of a dataset, narrow it
     in the spec first (fields / region / subsample).
-    Particle coordinates come from info.positions (resolved by inspect); override
+    Particle coordinates come from cut.positions (resolved by inspect); override
     with inspect(path, positions=('x','y','z')).
     """
     if not cut.data:
         raise ValueError("render() needs data read by a spec; there is none here.")
 
     data = cut.data
-    if any(getattr(v, 'ndim', 0) == 3 for v in data.values()):
+    if any(np.ndim(v) == 3 for v in data.values()):
         view_url = render_volume(cut, cmap=cmap, opacity=opacity)
         print(f"[render] served k3d volume -> {view_url}")
     else:

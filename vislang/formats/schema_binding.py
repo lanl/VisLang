@@ -29,13 +29,7 @@ import hashlib
 from vislang.formats.source_info import SourceInfo
 from vislang.formats.llm_adapter import strip_fences
 from vislang.formats.schema import Schema, Variable
-
-def _bindings_dir():
-    """Where frozen HDF5 bindings live — resolved lazily so a runtime env
-    override (VISLANG_BINDING_CACHE / VISLANG_HOME) is honored. Consolidated
-    under <repo>/.vislang/bindings by default (vislang/runtime/paths.py)."""
-    from vislang.runtime.paths import bindings_dir
-    return bindings_dir()
+from vislang.runtime.paths import bindings_dir
 
 
 # ---------------------------------------------------------------------------
@@ -255,7 +249,7 @@ def build_schema(tree, binding):
 # Binding cache (signature -> verified binding)
 # ---------------------------------------------------------------------------
 def _cache_path(sig):
-    return os.path.join(_bindings_dir(), f"{sig}.json")
+    return os.path.join(bindings_dir(), f"{sig}.json")
 
 
 def load_cached_binding(sig):
@@ -270,7 +264,7 @@ def load_cached_binding(sig):
 
 
 def save_cached_binding(sig, tree, binding):
-    os.makedirs(_bindings_dir(), exist_ok=True)
+    os.makedirs(bindings_dir(), exist_ok=True)
     with open(_cache_path(sig), "w") as f:
         json.dump({"signature": sig,
                    "canonical_schema": canonical_schema(tree),
@@ -280,8 +274,6 @@ def save_cached_binding(sig, tree, binding):
 # ---------------------------------------------------------------------------
 # Schema evidence + submit path for the session model (the binding handshake)
 # ---------------------------------------------------------------------------
-
-
 def format_schema(tree):
     """Compact text of the schema tree (dataset paths/shapes/dtypes + group
     attribute values) shown to the session model so it can propose a binding."""

@@ -24,17 +24,17 @@ Readers the user wrote (`user_adapters.py`) are asked first, each deciding by
 its own `can_handle`; the person who wrote one vouches for it. After them,
 readers are chosen by a trust ladder, never by inspecting bytes and hoping:
 
-1. an installed, trusted library
+1. an installed, trusted library (`adapters/`; headerless raw only through a
+   size-checked filename convention)
 2. a verified, frozen adapter from `generated_adapters/`
-3. headerless raw — and only through a size-checked filename convention
-4. otherwise raise `NeedsAdapterError`
+3. otherwise raise `NeedsAdapterError`
 
 This ladder is for **reading**. Writing has no Tier 1 — `save()` dispatches to
 hand-written writers only — because a generated writer has no deterministic
 oracle the way a generated reader does. A Tier-1 format can be converted *out
 of* (past `Schema` nothing knows what a format is), never *into*.
 
-Tiers 2 and 3 are why the handshake exists. A session model may *propose* a
+Rung 2 is why the handshake exists. A session model may *propose* a
 reader or a binding; it never gets to bless one. `conform_and_freeze` runs the
 proposal against the real file and `verify_binding` checks a proposed binding
 against the file's own metadata. Only what passes is written down, and the run

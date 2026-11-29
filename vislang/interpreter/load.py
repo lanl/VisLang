@@ -66,7 +66,7 @@ def shares_read(info):
     whose reader has no strided read (it reads the whole array per box anyway).
     A strided grid reader keeps one hyperslab read per box — smaller than the
     whole file, and never larger than the boxes asked for."""
-    if info.positions or info.rows is not None:
+    if info.is_point_set:
         return True
     return not adapter_capabilities(info)['strided_read']
 

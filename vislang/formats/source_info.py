@@ -84,7 +84,7 @@ class SourceInfo:
         """What a region()'s numbers mean on this data — the line an author
         needs to write one in the coordinates ParaView will show."""
         grid = self.grid
-        if self.positions or self.rows is not None:
+        if self.is_point_set:
             return "world (the position variables)"
         if not grid:
             return None
