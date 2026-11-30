@@ -6,7 +6,7 @@ The planner fuses a spec's forms into one Narrowing, in two layers:
       grid_ranges   a crop and stride per grid axis   (region, subsample)
       rows          which rows of a point set          (subsample)
       project       which variables                    (fields)
-  A reader sees the first two, as the ReadRequest `read_request()` builds.
+  A reader sees these, as the ReadRequest `read_request()` builds.
 
   Cut after reading — `post_ops`, which need the values, applied in the order
   the spec wrote them:
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from vislang.formats.schema import EVERY_CELL, ReadRequest
+from vislang.formats.schema import EVERY_CELL, GridRequest, RowsRequest
 
 
 # ---------------------------------------------------------------------------
@@ -120,10 +120,17 @@ class Narrowing:
         if self.project is not None:
             self.project = tuple(self.project)
 
-    def read_request(self):
-        """What the reader is asked for: the grid box and the rows."""
-        box = tuple(r.to_slice() for r in self.grid_ranges) if self.grid_ranges else EVERY_CELL
-        return ReadRequest(box=box, rows=self.rows, row_count=self.row_count)
+    @property
+    def box(self):
+        """The grid box the read takes: one slice per axis, every cell when uncut."""
+        return tuple(r.to_slice() for r in self.grid_ranges) if self.grid_ranges else EVERY_CELL
+
+    def read_request(self, variables, on_grid):
+        """What the reader is asked for: `variables` ({name: where it sits in
+        the file}), cut to this narrowing's box on a grid or its rows on points."""
+        if on_grid:
+            return GridRequest(variables, self.box)
+        return RowsRequest(variables, self.rows, self.row_count)
 
 
 def post_op_read_vars(post_ops, positions):

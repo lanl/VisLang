@@ -289,8 +289,9 @@ class VTKAdapter(FormatAdapter):
         name = str(location)
         return self._column(self._read(filepath, self._point_arrays([name])), name, filepath)
 
-    def read_parts(self, filepath, locations, request):
+    def read_parts(self, filepath, request):
         """Every requested column from ONE read of the file (only those arrays)."""
+        locations = request.variables
         mesh = self._read(filepath, self._point_arrays(locations.values()))
         return {var: request.cut(self._column(mesh, str(loc), filepath))
                 for var, loc in locations.items()}

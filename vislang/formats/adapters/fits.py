@@ -5,7 +5,7 @@ import os
 import numpy as np
 
 from vislang.formats.adapters.base import FormatAdapter
-from vislang.formats.schema import Schema, Variable
+from vislang.formats.schema import GridRequest, Schema, Variable
 
 
 def _fits_field_map(hdulist):
@@ -96,8 +96,10 @@ class AstropyAdapter(FormatAdapter):
                 data = hdu.data
                 if data is None:
                     return np.asarray([])
-                if data.ndim == 3:
-                    # memmap strided slice -> only the strided planes are paged in
-                    return np.asarray(data[request.box])
-                return np.asarray(data)
+                match request:
+                    case GridRequest(box=box) if data.ndim == len(box):
+                        # memmap strided slice -> only the strided planes are paged in
+                        return np.asarray(data[box])
+                    case _:
+                        return np.asarray(data)
             return request.cut(hdu.data[col])

@@ -5,9 +5,10 @@
 
 Each reads `project` (the output variables) plus whatever the post-read ops
 test; a variable read only to be tested is dropped after (a point set's
-coordinates are kept: render needs them). The reader is asked only for the
-part the narrowing's ReadRequest names; the post-read ops then run in the
-order the spec wrote them, and the source's geometry is cut to match.
+coordinates are kept: render needs them). The reader is asked for those
+variables and only the part the narrowing names, as one ReadRequest; the
+post-read ops then run in the order the spec wrote them, and the source's
+geometry is cut to match.
 """
 
 import copy
@@ -17,7 +18,7 @@ import numpy as np
 
 from vislang.formats import geometry as geo
 from vislang.formats.adapters import adapter_capabilities, get_adapter_for_info
-from vislang.formats.schema import ReadRequest
+from vislang.formats.schema import GridRequest, RowsRequest
 from vislang.interpreter.cut import Cut
 from vislang.interpreter.narrowing import (AxisRange, Coarsen, VoxelMask, apply_post_ops,
                                            post_op_read_vars)
@@ -28,7 +29,9 @@ def materialize(info, narrowing):
     variables, extra = _read_set(info, narrowing)
     in_slabs = _read_in_slabs(info, variables + extra, narrowing)
     if in_slabs is None:
-        data, done = _read(info, variables + extra, narrowing.read_request()), 0
+        request = narrowing.read_request(_locations(info, variables + extra),
+                                         on_grid=not info.is_point_set)
+        data, done = _read(info, request), 0
     else:
         data, done = in_slabs
     return _settle(info, data, source_geometry(info), narrowing, variables, extra, done)
@@ -48,13 +51,17 @@ def materialize_boxes(info, narrowings):
     read_sets = [_read_set(info, n) for n in narrowings]
     every_var = list(dict.fromkeys(v for variables, extra in read_sets
                                    for v in variables + extra))
+    locations = _locations(info, every_var)
     first = narrowings[0]
-    whole = _read(info, every_var, ReadRequest(rows=first.rows, row_count=first.row_count))
+    if info.is_point_set:
+        whole = _read(info, RowsRequest(locations, first.rows, first.row_count))
+    else:
+        whole = _read(info, GridRequest(locations))
     geometry = source_geometry(info)
     cuts = []
     for narrowing, (variables, extra) in zip(narrowings, read_sets):
-        box = narrowing.read_request().box
-        data = {v: np.array(whole[v][box]) if whole[v].ndim == 3 else whole[v]
+        box = narrowing.box
+        data = {v: np.array(whole[v][box]) if whole[v].ndim == len(box) else whole[v]
                 for v in variables + extra}
         cuts.append(_settle(info, data, geometry, narrowing, variables, extra))
     return cuts
@@ -124,12 +131,15 @@ def _read_set(info, narrowing):
     return variables, extra
 
 
-def _read(info, names, request):
-    """{name: array}: the part of each variable `request` names, read through
-    the source's reader."""
-    reader = get_adapter_for_info(info)
-    locations = {name: info.locations.get(name, name) for name in names}
-    parts = reader.read_parts(info.filepath, locations, request)
+def _locations(info, names):
+    """{name: where the variable sits in the file} for `names`."""
+    return {name: info.locations.get(name, name) for name in names}
+
+
+def _read(info, request):
+    """{name: array}: the variables `request` names, each cut to its part,
+    read through the source's reader."""
+    parts = get_adapter_for_info(info).read_parts(info.filepath, request)
     return {name: np.asarray(arr) for name, arr in parts.items()}
 
 
@@ -168,10 +178,11 @@ def _read_in_slabs(info, names, narrowing):
     per_slab = max(block, int(slab_mb // max(plane_mb * block, 1e-9)) * block)
     start, stop, step = bounds[axis]
     box = [r.to_slice() for r in ranges]
+    locations = _locations(info, names)
     parts = {name: [] for name in names}
     for j in range(0, counts[axis], per_slab):
         box[axis] = slice(start + j * step, min(stop, start + (j + per_slab) * step), step)
-        data = _read(info, names, ReadRequest(box=tuple(box)))
+        data = _read(info, GridRequest(locations, tuple(box)))
         apply_post_ops(data, ops[:first + 1], info.positions or ())
         for name in names:
             parts[name].append(data[name])

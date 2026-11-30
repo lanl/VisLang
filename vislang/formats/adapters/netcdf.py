@@ -4,7 +4,7 @@ import numpy as np
 
 from vislang.formats import geometry as geo
 from vislang.formats.adapters.base import FormatAdapter
-from vislang.formats.schema import Schema, Variable
+from vislang.formats.schema import GridRequest, Schema, Variable
 
 
 class NetCDFAdapter(FormatAdapter):
@@ -105,6 +105,8 @@ class NetCDFAdapter(FormatAdapter):
         with Dataset(filepath, 'r') as ds:
             v = ds.variables[location]
             v.set_auto_maskandscale(False)
-            if v.ndim == 3:
-                return np.asarray(v[request.box])
-            return request.cut(v[:])
+            match request:
+                case GridRequest(box=box) if v.ndim == len(box):
+                    return np.asarray(v[box])
+                case _:
+                    return request.cut(v[:])

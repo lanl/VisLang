@@ -1,9 +1,10 @@
 """The reader interface: everything that passes between a reader and Sieve.
 
 A reader's `inspect(path)` returns a `Schema` — what the file holds, from its
-header alone. Its `read_part(path, location, request)` is handed a
-`ReadRequest` — the part of one array the spec needs. Nothing else crosses:
-a reader never sees a spec, a plan, or the post-read cuts (thresholds,
+header alone. Its `read_parts(path, request)` is handed a `ReadRequest` —
+which variables the spec needs, and which part of them: a `GridRequest` (a box
+of cells) or a `RowsRequest` (rows of a point set). Nothing else crosses: a
+reader never sees a spec, a plan, or the post-read cuts (thresholds,
 coarsening), and Sieve never sees a reader's library.
 """
 
@@ -49,27 +50,39 @@ EVERY_CELL = (slice(None),) * 3
 
 
 @dataclass(frozen=True)
-class ReadRequest:
-    """The part of one array a reader is asked for.
+class GridRequest:
+    """`variables` of a grid, each cut to `box`: one slice per axis, holding
+    both the crop and the stride.
 
-    `box` cuts a 3-D grid array: one slice per axis, holding both the crop and
-    the stride. `rows` picks rows of a point or table array (a slice, or an
-    array of row numbers), and applies only to arrays `row_count` rows long.
-
-    A reader that can read part of an array indexes the file with these
-    directly (`dataset[request.box]`); one that cannot reads the whole array
-    and returns `request.cut(array)`. Both give the same values."""
+    `variables` maps each name to where it sits in the file (its
+    `Variable.where`). A reader that can read part of an array indexes the
+    file with the box directly (`dataset[request.box]`); one that cannot reads
+    the whole array and returns `request.cut(array)`. Both give the same
+    values."""
+    variables: Mapping[str, Any]
     box: tuple[slice, ...] = EVERY_CELL
+
+    def cut(self, array):
+        """`array` cut to the box; an array of another rank is not the grid's."""
+        array = np.asarray(array)
+        return array[self.box] if array.ndim == len(self.box) else array
+
+
+@dataclass(frozen=True)
+class RowsRequest:
+    """`variables` of a point set or table, each cut to `rows`: a slice, or an
+    array of row numbers, into the `row_count` rows the source holds; None is
+    every row. `variables` is as for GridRequest."""
+    variables: Mapping[str, Any]
     rows: slice | np.ndarray | None = None
     row_count: int = 0
 
     def cut(self, array):
+        """`array` cut to the rows; an array of another length is not a column."""
         array = np.asarray(array)
-        if array.ndim == 3:
-            return array[self.box]
-        if array.ndim in (1, 2) and self.rows is not None and len(array) == self.row_count:
+        if self.rows is not None and array.ndim in (1, 2) and len(array) == self.row_count:
             return array[self.rows]
         return array
 
 
-EVERYTHING = ReadRequest()
+ReadRequest = GridRequest | RowsRequest

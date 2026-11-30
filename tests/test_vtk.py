@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vislang.formats.source_info import SourceInfo
 from vislang.formats import geometry as geo
 from vislang.interpreter.narrowing import AxisRange
-from vislang.formats.schema import EVERYTHING
+from vislang.formats.schema import GridRequest
 from vislang.interpreter.cut import Cut
 from vislang.output import save as save_mod
 
@@ -216,8 +216,8 @@ def test_roi_alignment():
         """Stands in for an adapter so this test stays about geometry, not I/O."""
         name = "HDF5"
 
-        def read_parts(self, filepath, locations, request):
-            return {var: full[request.box] for var in locations}
+        def read_parts(self, filepath, request):
+            return {var: full[request.box] for var in request.variables}
 
     import vislang.interpreter.load as load_mod
     real = load_mod.get_adapter_for_info
@@ -460,7 +460,7 @@ def test_selective_read():
 
     vtk_reader._VTK_LAST.clear()
     ad = A.VTKAdapter()
-    got = ad.read_parts(ap, {"a": "a", "c": "c"}, EVERYTHING)
+    got = ad.read_parts(ap, GridRequest({"a": "a", "c": "c"}))
     kept = vtk_reader._VTK_LAST["mesh"]
     check("sel_reads_only_requested", set(kept.point_data.keys()) == {"a", "c"},
           list(kept.point_data.keys()))
@@ -473,7 +473,7 @@ def test_selective_read():
     want = np.asarray(g.points).reshape(nz, ny, nx, 3).transpose(2, 1, 0, 3)
     check("sel_positions_equal", np.array_equal(listed.points, want))
     got["a"][:] = np.nan
-    again = ad.read_part(ap, "a", EVERYTHING)
+    again = ad.read_part(ap, "a", GridRequest({"a": "a"}))
     check("sel_edit_does_not_reach_kept_read", not np.isnan(again).any())
 
     n = nx * ny * nz

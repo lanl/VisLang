@@ -80,9 +80,10 @@ class GenericIOAdapter(FormatAdapter):
     def read(self, filepath, location):
         return self._read(filepath, variables=[location])[location]
 
-    def read_parts(self, filepath, locations, request):
+    def read_parts(self, filepath, request):
         # One file read for every requested column (pygio has no row-level
         # partial read, so the rows are cut in memory).
+        locations = request.variables
         raw = self._read(filepath, variables=list(dict.fromkeys(locations.values())))
         return {var: request.cut(raw[loc]) for var, loc in locations.items()}
 

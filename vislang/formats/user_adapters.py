@@ -240,16 +240,18 @@ def which(path):
     return rows
 
 
-def _corner(schema, n):
-    """(ReadRequest for the first `n` cells per axis or rows, the shape it
-    keeps), or (None, None) when the data is neither a 3-D grid nor rows."""
-    from vislang.formats.schema import ReadRequest
+def _corner(schema, variable, n):
+    """(a ReadRequest of `variable` for the first `n` cells per axis or rows,
+    the shape it keeps), or (None, None) when the data is neither a 3-D grid
+    nor rows."""
+    from vislang.formats.schema import GridRequest, RowsRequest
+    variables = {variable.name: variable.where}
     if schema.grid is not None and len(schema.grid) == 3:
         stops = tuple(min(n, int(s)) for s in schema.grid)
-        return ReadRequest(box=tuple(slice(0, s) for s in stops)), stops
+        return GridRequest(variables, tuple(slice(0, s) for s in stops)), stops
     if schema.rows:
         k = min(n, int(schema.rows))
-        return ReadRequest(rows=slice(0, k), row_count=int(schema.rows)), (k,)
+        return RowsRequest(variables, slice(0, k), int(schema.rows)), (k,)
     return None, None
 
 
@@ -282,15 +284,16 @@ def test(path):
     steps.append((True, f"inspect: {len(schema.variables)} variable(s) "
                         f"{schema.names[:6]}, {shape}"))
 
-    small, stops = _corner(schema, 4)
+    first = schema.variables[0]
+    small, stops = _corner(schema, first, 4)
     if small is None:
         steps.append((True, "read check skipped: not a 3-D grid or a point set"))
         return name, origin, steps
-    wide, _ = _corner(schema, 8)
-    var, loc = schema.variables[0].name, schema.variables[0].where
+    wide, _ = _corner(schema, first, 8)
+    var = first.name
     try:
-        a = np.asarray(adapter.read_part(path, loc, small))
-        b = np.asarray(adapter.read_part(path, loc, wide))
+        a = np.asarray(adapter.read_parts(path, small)[var])
+        b = np.asarray(adapter.read_parts(path, wide)[var])
     except Exception as e:
         steps.append((False, f"reading {var!r} failed: {type(e).__name__}: {e}"))
         return name, origin, steps

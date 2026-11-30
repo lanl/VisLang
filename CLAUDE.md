@@ -159,8 +159,9 @@ the rule that layer owns — read those first when working inside a folder.
   which every sink takes), `compress.py`, `estimate.py`, `explain.py`.
 - **Formats** — `vislang/formats/`: `schema.py` is the whole reader
   interface — a reader's `inspect` returns a `Schema` (its `Variable`s, grid
-  shape or row count, geometry, attributes) and its `read_part` is handed a
-  `ReadRequest` (a grid box and/or rows), nothing else. `inspect.py`
+  shape or row count, geometry, attributes) and its `read_parts` is handed a
+  `ReadRequest` — the variables, and either a `GridRequest` box or a
+  `RowsRequest`'s rows — nothing else. `inspect.py`
   `inspect_file` → `adapters.get_adapter` (the trust ladder) → the reader's
   `Schema` → `SourceInfo.from_schema` in `source_info.py` (what the rest of
   the pipeline carries). `geometry.py` says where a grid's samples sit —

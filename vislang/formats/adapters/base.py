@@ -30,16 +30,18 @@ class FormatAdapter:
 
         can_handle(path)                    is this file mine? (cheap: magic bytes)
         inspect(path) -> Schema             what does it hold? (header only)
-        read_part(path, location, request)  the requested part of one array
+        read_parts(path, request)           the variables and part a ReadRequest names
 
     The simple way to write one is to override `read(path, location)`, which
-    returns a whole array; the default `read_part` then cuts it to the request.
-    A reader whose library can read part of an array overrides `read_part`
-    instead and says so with `supports_strided_read`. A reader that reads
-    several arrays more cheaply at once overrides `read_parts`.
+    returns a whole array; the defaults then cut it to the request, one
+    variable at a time. A reader whose library can read part of an array
+    overrides `read_part(path, location, request)` instead, using the
+    request's `box` or `rows`, and says so with `supports_strided_read`. A
+    reader that reads several arrays more cheaply at once overrides
+    `read_parts`.
 
-    `location` is the variable's `Variable.location` (its name when that is
-    None). `name` routes a dataset back to its reader, so it must be unique.
+    `location` is where one variable sits in the file (its `Variable.where`).
+    `name` routes a dataset back to its reader, so it must be unique.
 
     A reader of a curvilinear grid overrides `read_geometry` to read its listed
     point positions (inspect reports them as geo.CurvilinearUnread).
@@ -85,7 +87,7 @@ class FormatAdapter:
         """Flags for this one file, overriding the class's own."""
         return {}
 
-    def read_parts(self, filepath, locations, request):
-        """{name: part} for {name: location}, one array at a time."""
+    def read_parts(self, filepath, request):
+        """{name: part} for every variable `request` names, one array at a time."""
         return {name: self.read_part(filepath, location, request)
-                for name, location in locations.items()}
+                for name, location in request.variables.items()}

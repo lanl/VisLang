@@ -2,7 +2,7 @@
 
 Each reader (one module per format here; the contract is base.FormatAdapter)
 knows how to recognize its format, inspect a file into a Schema, and read the
-part of an array a ReadRequest asks for (schema.py holds both types). Only
+variables a ReadRequest asks for, cut to its part (schema.py holds both types). Only
 formats with a trusted, installed library live here. A file no reader takes
 raises NeedsAdapterError — nothing guesses at a byte layout.
 

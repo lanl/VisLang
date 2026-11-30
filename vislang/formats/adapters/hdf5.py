@@ -3,7 +3,7 @@
 import os
 
 from vislang.formats.adapters.base import FormatAdapter
-from vislang.formats.schema import Schema, Variable
+from vislang.formats.schema import GridRequest, Schema, Variable
 
 
 class HDF5Adapter(FormatAdapter):
@@ -122,6 +122,8 @@ class HDF5Adapter(FormatAdapter):
                 # 2-D (N, k) -> one column via hyperslab (only that column is
                 # read), then its rows.
                 return request.cut(dset[:, comp])
-            if dset.ndim == 3:
-                return dset[request.box]           # hyperslab: only the box is read
-            return request.cut(dset[:])
+            match request:
+                case GridRequest(box=box) if dset.ndim == len(box):
+                    return dset[box]               # hyperslab: only the box is read
+                case _:
+                    return request.cut(dset[:])

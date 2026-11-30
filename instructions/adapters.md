@@ -3,11 +3,14 @@
 Format dispatch lives in `adapters/__init__.py`, one module per reader beside
 it. Each adapter implements one contract (`adapters/base.py`),
 whose types are all in `schema.py`: `can_handle` (cheap recognition),
-`inspect` (header → `Schema`), and `read_part(path, location, request)` (the
-part of one array a `ReadRequest` names: a grid `box`, or `rows`). A reader
-that cannot read part of an array overrides `read(path, location)` instead and
-the base class cuts the whole array with `request.cut`; one that reads several
-arrays more cheaply together overrides `read_parts`. All orchestration —
+`inspect` (header → `Schema`), and `read_parts(path, request)` (the variables
+a `ReadRequest` names, each cut to its part: a `GridRequest`'s `box` or a
+`RowsRequest`'s `rows`). The base `read_parts` reads one variable at a time
+through `read_part(path, location, request)`, which a reader whose library
+reads part of an array overrides; a reader that cannot overrides
+`read(path, location)` instead and the base class cuts the whole array with
+`request.cut`. One that reads several arrays more cheaply together overrides
+`read_parts` itself. All orchestration —
 variable resolution, post-read cuts, ordering — is framework code in
 `vislang/interpreter/load.py` + `narrowing.py`; a reader never sees a spec or a
 Narrowing, only the ReadRequest that `Narrowing.read_request()` builds.
