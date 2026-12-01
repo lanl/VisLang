@@ -2,7 +2,7 @@
 
 Plain-python asserts (no pytest on the cluster). Run from the repo root:
     python tests/test_interpreter.py
-Covers: form cleanup (glob rejection, threshold rename), grid voxel masking,
+Covers: form cleanup (glob rejection, threshold rename), grid cell masking,
 written-order commutativity (threshold vs subsample), order-gated pushdown,
 the read-set, grid crop+stride fusion, and the legacy subset/load path.
 """
@@ -94,7 +94,7 @@ def main():
           f"{arr.shape}")
     check("grid fuse values", np.array_equal(arr, full[0:200:2, 10:110:2, ::2]))
 
-    print("== grid: threshold = voxel NaN-mask, shape preserved ==")
+    print("== grid: threshold = cell NaN-mask, shape preserved ==")
     got = run(threshold(subsample(source(RAW), 4), f"{var} > 100"))
     marr = got[var]
     ref = full[::4, ::4, ::4]

@@ -53,7 +53,7 @@ from vislang.interpreter.compress import compress as _compress
 from vislang.output.render import render as _render
 from vislang.formats.adapters import adapter_capabilities
 from vislang.interpreter.narrowing import (Narrowing, AxisRange, Predicate, BBox,
-                       RowMask, RowSample, VoxelMask, Coarsen,
+                       RowFilter, RowSample, CellMask, Coarsen,
                        sample_rows, validate_narrowing)
 
 
@@ -1017,10 +1017,10 @@ def _lower(info, middle, steps, label=None):
                 steps.append(f"region {dict((a, (lo, hi)) for a, lo, hi in node.ranges)} "
                              f"({slab})")
             else:                                # computed world-coord bbox
-                post_ops.append(RowMask(bbox=_bbox_of(node)))
+                post_ops.append(RowFilter(bbox=_bbox_of(node)))
                 seen_computed = True
                 steps.append(f"region {dict((a, (lo, hi)) for a, lo, hi in node.ranges)} "
-                             f"(bbox mask, post-read)")
+                             f"(box filter, post-read)")
         elif node.kind == "subsample":
             if coarsened:
                 raise NotImplementedError(
@@ -1064,13 +1064,13 @@ def _lower(info, middle, steps, label=None):
         elif node.kind == "threshold":
             pred = Predicate(node.var, node.op, node.value)
             if on_grid:
-                post_ops.append(VoxelMask(predicates=(pred,)))  # NaN-fill, commutes
+                post_ops.append(CellMask(predicates=(pred,)))  # NaN-fill, commutes
                 steps.append(f"threshold {node.var} {node.op} {node.value} "
-                             f"(voxel NaN-mask)")
+                             f"(cell NaN-mask)")
             else:
-                post_ops.append(RowMask(predicates=(pred,)))
+                post_ops.append(RowFilter(predicates=(pred,)))
                 seen_computed = True
-                steps.append(f"threshold {node.var} {node.op} {node.value} (row mask)")
+                steps.append(f"threshold {node.var} {node.op} {node.value} (row filter)")
         elif node.kind == "compress":
             pending_compress.append(node)
             steps.append(f"compress {list(node.variables)} (error_bound={node.error_bound})")

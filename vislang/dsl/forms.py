@@ -645,7 +645,7 @@ def coarsen(node, factor=None, *, how="mean", **axes):
 
 def threshold(node, expr):
     """Value selection — keep elements where "var op value" holds. On point data
-    rows are dropped (row mask); on grids failing voxels are NaN-masked (the
+    rows are dropped (row filter); on grids failing cells are NaN-masked (the
     cube keeps its shape)."""
     _require_node(node, "threshold")
     var, op, value = _parse_predicate(expr)

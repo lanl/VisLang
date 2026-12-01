@@ -291,7 +291,7 @@ coarsen(region(fields(src, ["pressure"]), x=(0, 4096)), 8, how="min")
 ## threshold(node, "var op value") -> node
 Keep elements where the predicate holds, e.g. `"density > 0.5"`. Operators:
 `< <= > >= == !=`; the right-hand side is a scalar. Works on both modalities:
-- **Point/table data:** drops the failing rows (a row mask).
+- **Point/table data:** drops the failing rows (a row filter).
 - **Grids:** NaN-masks the failing voxels — the cube keeps its shape (masked
   voxels render dark/transparent; ints are cast to float32 to hold NaN).
 The predicate variable does not need to be in `fields(...)` — it is read for

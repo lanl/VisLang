@@ -10,10 +10,10 @@ The planner fuses a spec's forms into one Narrowing, in two layers:
 
   Cut after reading — `post_ops`, which need the values, applied in the order
   the spec wrote them:
-      RowMask       drop rows outside a box or failing a threshold
+      RowFilter     drop rows outside a box or failing a threshold
       RowSample     a subsample written after one of those (it samples what
                     is left, so it cannot be moved into the read)
-      VoxelMask     a threshold on a grid: failing cells become NaN
+      CellMask      a threshold on a grid: failing cells become NaN
       Coarsen       one value per block of cells
 
 `apply_post_ops` runs the second layer on arrays, and `validate_narrowing`
@@ -73,7 +73,7 @@ class BBox:
 
 
 @dataclass(frozen=True)
-class RowMask:
+class RowFilter:
     """Drop the rows outside `bbox` or failing any of `predicates`."""
     bbox: BBox = None
     predicates: tuple = ()
@@ -81,13 +81,13 @@ class RowMask:
 
 @dataclass(frozen=True)
 class RowSample:
-    """A subsample of the rows left after an earlier mask: every `factor`-th
+    """A subsample of the rows left after an earlier filter: every `factor`-th
     row for an int, a random fraction of them for a float in (0, 1]."""
     factor: object = 1
 
 
 @dataclass(frozen=True)
-class VoxelMask:
+class CellMask:
     """A threshold on a grid: cells failing any predicate become NaN. The
     grid keeps its shape, so the mask commutes with crops and strides."""
     predicates: tuple = ()
@@ -138,9 +138,9 @@ def post_op_read_vars(post_ops, positions):
     every threshold's variable, and the coordinates for a box on points."""
     needed = set()
     for op in post_ops:
-        if isinstance(op, (RowMask, VoxelMask)):
+        if isinstance(op, (RowFilter, CellMask)):
             needed.update(p.var for p in op.predicates)
-        if isinstance(op, RowMask) and op.bbox is not None and positions:
+        if isinstance(op, RowFilter) and op.bbox is not None and positions:
             needed.update(positions)
     return needed
 
@@ -151,20 +151,20 @@ def post_op_read_vars(post_ops, positions):
 def apply_post_ops(data, post_ops, positions):
     """Run `post_ops` on `data` ({name: array}, changed in place), in order."""
     for op in post_ops:
-        if isinstance(op, RowMask):
-            _apply_row_mask(op, data, positions)
+        if isinstance(op, RowFilter):
+            _apply_row_filter(op, data, positions)
         elif isinstance(op, RowSample):
             _apply_row_sample(op, data)
-        elif isinstance(op, VoxelMask):
-            _apply_voxel_mask(op, data)
+        elif isinstance(op, CellMask):
+            _apply_cell_mask(op, data)
         elif isinstance(op, Coarsen):
             _apply_coarsen(op, data)
         else:
             raise ValueError(f"unknown post-read op {op!r}")
 
 
-def _apply_row_mask(op, data, positions):
-    mask = _row_mask(op, data, positions)
+def _apply_row_filter(op, data, positions):
+    mask = _row_filter(op, data, positions)
     if mask is not None:
         _keep_rows(data, mask)
 
@@ -184,8 +184,8 @@ def _apply_row_sample(op, data):
             data[var] = arr[index]
 
 
-def _apply_voxel_mask(op, data):
-    mask = _voxel_mask(op, data)
+def _apply_cell_mask(op, data):
+    mask = _cell_mask(op, data)
     if mask is None:
         return
     from vislang.runtime import provenance
@@ -205,8 +205,8 @@ def _apply_coarsen(op, data):
             data[var] = block_reduce(arr, op.factors, op.how)
 
 
-def _row_mask(op, data, positions):
-    """The rows (a boolean array) a RowMask keeps, or None when it tests nothing."""
+def _row_filter(op, data, positions):
+    """The rows (a boolean array) a RowFilter keeps, or None when it tests nothing."""
     mask = None
     if op.bbox is not None and positions:
         for axis, name in enumerate(positions):
@@ -224,8 +224,8 @@ def _row_mask(op, data, positions):
     return mask
 
 
-def _voxel_mask(op, data):
-    """The cells (a boolean grid) a VoxelMask keeps, or None when it tests nothing."""
+def _cell_mask(op, data):
+    """The cells (a boolean grid) a CellMask keeps, or None when it tests nothing."""
     mask = None
     for p in op.predicates:
         values = np.asarray(data[p.var])
@@ -252,7 +252,7 @@ def _row_count(data):
     among its 1-D and 2-D arrays (a grid's 3-D arrays are not rows)."""
     counts = Counter(len(arr) for arr in data.values() if np.ndim(arr) in (1, 2))
     if not counts:
-        raise ValueError("subsample after a threshold/region mask needs row "
+        raise ValueError("subsample after a threshold/region filter needs row "
                          "(particle/table) data")
     return counts.most_common(1)[0][0]
 
@@ -396,11 +396,11 @@ def validate_narrowing(info, narrowing):
                                  f"one of {list(_COMPARE)}")
 
     for op in narrowing.post_ops:
-        if isinstance(op, RowMask):
+        if isinstance(op, RowFilter):
             if op.bbox is not None:
                 check_box()
             check_predicates(op.predicates)
-        elif isinstance(op, VoxelMask):
+        elif isinstance(op, CellMask):
             check_predicates(op.predicates)
         elif isinstance(op, Coarsen):
             if op.how not in _REDUCE:

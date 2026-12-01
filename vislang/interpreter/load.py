@@ -20,7 +20,7 @@ from vislang.formats import geometry as geo
 from vislang.formats.adapters import adapter_capabilities, get_adapter_for_info
 from vislang.formats.schema import GridRequest, RowsRequest
 from vislang.interpreter.cut import Cut
-from vislang.interpreter.narrowing import (AxisRange, Coarsen, VoxelMask, apply_post_ops,
+from vislang.interpreter.narrowing import (AxisRange, Coarsen, CellMask, apply_post_ops,
                                            post_op_read_vars)
 
 
@@ -149,7 +149,7 @@ def _read_in_slabs(info, names, narrowing):
 
     A large coarsen is read and reduced a slab at a time, so the region never
     sits in memory whole. That works when every post-read op before the first
-    Coarsen is a VoxelMask (each cell masked on its own), and when the reader
+    Coarsen is a CellMask (each cell masked on its own), and when the reader
     cuts a box from the file (else every slab would read the whole file). The
     slab runs along the reader's slowest axis, a whole number of blocks thick.
     Reads under VISLANG_SLAB_MB take the plain path; the result is the same."""
@@ -157,7 +157,7 @@ def _read_in_slabs(info, names, narrowing):
     first = next((i for i, op in enumerate(ops) if isinstance(op, Coarsen)), None)
     if first is None or info.grid is None or len(info.grid) != 3:
         return None
-    if not all(isinstance(op, VoxelMask) for op in ops[:first]):
+    if not all(isinstance(op, CellMask) for op in ops[:first]):
         return None
     caps = adapter_capabilities(info)
     if not caps['strided_read']:

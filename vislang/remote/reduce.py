@@ -598,8 +598,8 @@ def _row_cutting(narrowing):
     """True when a post-read op DROPS elements rather than masking them in place.
     On a grid a threshold NaN-fills (shape preserved, bytes knowable); on particles
     it removes rows, so the transferred count is only known after the read."""
-    from vislang.interpreter.narrowing import RowMask, RowSample
-    return narrowing is not None and any(isinstance(op, (RowMask, RowSample))
+    from vislang.interpreter.narrowing import RowFilter, RowSample
+    return narrowing is not None and any(isinstance(op, (RowFilter, RowSample))
                                          for op in narrowing.post_ops)
 
 
@@ -959,14 +959,14 @@ def remote_reduce_tags(src, middle, approval=None):
 def _local_ops(forms, schema):
     """The post-read ops for key `forms` (threshold, coarsen) on this schema's
     modality — the lowering `planner._lower` gives the same forms."""
-    from vislang.interpreter.narrowing import Coarsen, Predicate, RowMask, VoxelMask
+    from vislang.interpreter.narrowing import Coarsen, Predicate, RowFilter, CellMask
     from vislang.interpreter.coords import axis_index
     grid = ((schema or {}).get("dimensions") or {}).get("grid")
     ops = []
     for f in forms:
         if f[0] == "threshold":
             pred = Predicate(f[1], f[2], f[3])
-            ops.append(VoxelMask(predicates=(pred,)) if grid else RowMask(predicates=(pred,)))
+            ops.append(CellMask(predicates=(pred,)) if grid else RowFilter(predicates=(pred,)))
         elif f[0] == "coarsen" and grid:
             factors = [1] * len(grid)
             if f[1] is not None:

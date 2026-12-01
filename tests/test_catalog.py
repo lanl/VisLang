@@ -146,7 +146,7 @@ def main():
     # post_ops present: containment must not apply
     check("reject_post_ops",
           cat.lookup(sid, "d", {"grid_ranges": [[0, 100, 2], [0, 60, 1], [None, None, 1]],
-                                "post_ops": [{"op": "VoxelMask"}]}) is None)
+                                "post_ops": [{"op": "CellMask"}]}) is None)
     # ndim mismatch
     check("reject_ndim_mismatch",
           cat.lookup(sid, "d", {"grid_ranges": [[0, 100, 2], [0, 60, 1]]}) is None)

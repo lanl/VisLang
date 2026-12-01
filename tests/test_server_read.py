@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from vislang.formats.source_info import SourceInfo
-from vislang.interpreter.narrowing import Narrowing, AxisRange, Coarsen, VoxelMask, Predicate
+from vislang.interpreter.narrowing import Narrowing, AxisRange, Coarsen, CellMask, Predicate
 import vislang.interpreter.estimate as E
 
 PASS = []
@@ -115,7 +115,7 @@ def test_estimate():
           abs(ev.server_read_mb - 3 * 4 * 60 * 50 * 6 * 8 / _MB) < 1e-9, ev.server_read_mb)
     two = info("raw", shape=(64, 64, 64), variables=("u", "p"))
     masked = Narrowing(grid_ranges=[AxisRange(None, None, 1)] * 3, project=("u",),
-                       post_ops=(VoxelMask(predicates=(Predicate("p", "<", 0.0),)),))
+                       post_ops=(CellMask(predicates=(Predicate("p", "<", 0.0),)),))
     em = remote(two, masked)
     check("a threshold's variable is read too, though it is not sent",
           abs(em.server_read_mb - 2 * 64 ** 3 * 8 / _MB) < 1e-9

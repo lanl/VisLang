@@ -221,7 +221,7 @@ def write_particles(path, dshift=0.0):
 def write_grid(path, n=32):
     """A small 3-D grid, so the index-space checks (region bounds, axis names)
     have something to be out of bounds OF. On particle data `region` is a
-    world-coordinate bbox mask, where no bound can be exceeded."""
+    world-coordinate box filter, where no bound can be exceeded."""
     with h5py.File(path, "w") as f:
         f["temperature"] = np.arange(n ** 3, dtype=np.float32).reshape(n, n, n)
         f["density"] = np.ones((n, n, n), dtype=np.float32)
