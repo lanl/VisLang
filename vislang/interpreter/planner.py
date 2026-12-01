@@ -1081,11 +1081,10 @@ def _lower(info, middle, steps, label=None):
     rows, row_count = None, 0 if on_grid else info.rows or 0
     if pushdown_subsample is not None and row_count:
         rows = sample_rows(pushdown_subsample.uniform, row_count)
-    narrowing = Narrowing(
-        grid_ranges=(_grid_ranges(grid_region_nodes, grid_subsample_nodes, info.grid)
-                     if on_grid else None),
-        rows=rows, row_count=row_count, project=keep, post_ops=post_ops,
-        positions=info.positions)
+    grid_ranges = (_grid_ranges(grid_region_nodes, grid_subsample_nodes, info.grid)
+                   if on_grid else None)
+    narrowing = Narrowing(grid_ranges=grid_ranges, rows=rows, row_count=row_count,
+                          project=keep, post_ops=post_ops, positions=info.positions)
 
     # Static check against the FULL schema (a threshold may read a var outside
     # the projection), before any bulk read.
