@@ -11,7 +11,7 @@ class SourceInfo:
     reader's Schema of it, flattened, plus the coordinate variables inspect
     resolved. Reading it produces a Cut (interpreter/cut.py)."""
     filepath: str
-    filetype: str                      # the reader's name: reads route back to it
+    reader: str                        # the name of the reader that inspected it: reads route back to it
     variables: list
     grid: tuple | None = None          # cells per axis, for a grid
     rows: int | None = None            # rows of a point set or table
@@ -37,9 +37,9 @@ class SourceInfo:
     schema_tree: dict | None = None
 
     @classmethod
-    def from_schema(cls, filepath, filetype, schema):
+    def from_schema(cls, filepath, reader, schema):
         """The SourceInfo for a reader's Schema of `filepath`."""
-        return cls(filepath, filetype, schema.names,
+        return cls(filepath, reader, schema.names,
                    grid=tuple(schema.grid) if schema.grid is not None else None,
                    rows=schema.rows, geometry=schema.geometry,
                    attributes=dict(schema.attributes),
@@ -110,7 +110,7 @@ class SourceInfo:
                 "(coords='cells' for indices)")
 
     def __str__(self):
-        output = [f"File: {self.filepath}", f"Type: {self.filetype}",
+        output = [f"File: {self.filepath}", f"Type: {self.reader}",
                   f"\nAvailable Variables ({len(self.variables)}):"]
         output += [f"  - {var}" for var in self.variables]
         dims = self.wire_dimensions()

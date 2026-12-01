@@ -307,7 +307,7 @@ def paused():
 
 
 def note_source(read_from=None, info=None, fingerprint=None, site=None,
-                columns=None, filetype=None):
+                columns=None, reader=None):
     """Report what the planner learned about the source. Never overwrites the
     authored URI recorded when the pipeline scope opened."""
     if _pipe is None:
@@ -321,14 +321,14 @@ def note_source(read_from=None, info=None, fingerprint=None, site=None,
         if fingerprint:
             src["fingerprint"] = fingerprint
         if info is not None:
-            src["filetype"] = info.filetype
+            src["filetype"] = info.reader
             src["columns"] = list(info.variables)
             if src.get("uri") is None:
                 src["uri"] = info.filepath
         if columns is not None:
             src["columns"] = list(columns)
-        if filetype:
-            src["filetype"] = filetype
+        if reader:
+            src["filetype"] = reader
         if site == "local" and read_from and os.path.isfile(read_from):
             link = parent_link(read_from)
             if link:

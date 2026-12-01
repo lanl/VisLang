@@ -106,7 +106,7 @@ def describe(info):
         ext = ".vts" if isinstance(geometry, geo.CURVILINEAR) else ".vti"
         bounds = _bounds(grid, geometry)
     itemsizes = {k: int(v) for k, v in (info.itemsizes or {}).items()}
-    d = {"filetype": info.filetype,
+    d = {"filetype": info.reader,
          "modality": "particles" if points else "grid",
          "grid": grid,
          "particles": int(info.rows) if points and info.rows is not None else None,

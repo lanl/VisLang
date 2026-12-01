@@ -33,8 +33,8 @@ def approx(a, b, tol=1e-6):
     return abs(a - b) <= tol * max(1.0, abs(b))
 
 
-def grid_info(shape=(100, 100, 100), itemsize=4, filetype="HDF5", var="temp"):
-    return SourceInfo("f.h5", filetype, [var], grid=shape,
+def grid_info(shape=(100, 100, 100), itemsize=4, reader="HDF5", var="temp"):
+    return SourceInfo("f.h5", reader, [var], grid=shape,
                        itemsizes={var: itemsize})
 
 

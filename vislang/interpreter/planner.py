@@ -118,7 +118,7 @@ def _describe_schema(info, where):
     """What inspect returned — the schema the static checks run against."""
     pos = (f", positions={tuple(info.positions)}"
            if info.positions else "")
-    return (f"inspect {where} → {info.filetype}: vars={list(info.variables)}, "
+    return (f"inspect {where} → {info.reader}: vars={list(info.variables)}, "
             f"dims={info.wire_dimensions()}{pos}")
 
 
@@ -849,7 +849,7 @@ def _finish_tags(cut, pending_compress, sink, result):
                 loaded = _compress(loaded, list(c.variables), c.error_bound, c.mode)
         done.append((tag, loaded))
     with timing.phase("sink_save", bytes=sum(_loaded_bytes(l) or 0 for _, l in done)):
-        result["output"] = save_tagged(done, sink.path, done[0][1].filetype)
+        result["output"] = save_tagged(done, sink.path, done[0][1].reader)
     result["tags"] = [t for t, _ in done]
     return result
 
@@ -1462,7 +1462,7 @@ def _plan_folder(src, middle, ts_nodes, sink, terminal, dry_run, confirm=False):
         steps.append(f"materialized {len(per_step)} timestep(s), "
                      + ("each with its own region box" if moving else "same chain per file"))
         with timing.phase("sink_save_timeseries", n=len(per_step)):
-            out = save_timeseries(per_step, sink.path, per_step[0][1].filetype)
+            out = save_timeseries(per_step, sink.path, per_step[0][1].reader)
         steps.append(f"-> save timeseries -> {out}")
         return {"kind": "save", "uri": src.uri, "steps": steps, "output": out,
                 "materialized": True, "timesteps": [lab for lab, _ in per_step]}
@@ -1471,7 +1471,7 @@ def _plan_folder(src, middle, ts_nodes, sink, terminal, dry_run, confirm=False):
     steps.append(f"materialized {n_boxes} named box(es) from {len(files)} timestep(s)")
     with timing.phase("sink_save_timeseries", n=n_boxes):
         out = save_tagged_series([(t, per_tag[t]) for t in tags], sink.path,
-                                 per_tag[tags[0]][0][1].filetype)
+                                 per_tag[tags[0]][0][1].reader)
     steps.append(f"-> save one series per tag -> {out}/<tag>/")
     return {"kind": "save", "uri": src.uri, "steps": steps, "output": out,
             "materialized": True, "timesteps": [lab for lab, _ in files],

@@ -40,9 +40,9 @@ def skip(name, why):
     print(f"  -- {name} skipped: {why}")
 
 
-def loaded_info(filetype, data, attrs=None):
+def loaded_info(reader, data, attrs=None):
     """A Cut standing in for a planner result."""
-    return Cut("src", filetype, data, list(data), attributes=attrs or {})
+    return Cut("src", reader, data, list(data), attributes=attrs or {})
 
 
 PHYS = {"phys_scale": [64.0, 64.0, 64.0], "phys_origin": [0.0, 0.0, 0.0]}
@@ -154,7 +154,7 @@ def test_roundtrip():
         return
     src_path = make_gio(os.path.join(TMP, "snap"))
     info = inspect_file(src_path)
-    check("inspect_reports_genericio", info.filetype == "GenericIO", info.filetype)
+    check("inspect_reports_genericio", info.reader == "GenericIO", info.reader)
     check("inspect_captures_phys_scale",
           save_mod._phys3(info.attributes.get("phys_scale")) == [64.0, 64.0, 64.0],
           str(info.attributes))
@@ -172,7 +172,7 @@ def test_roundtrip():
           f"{len(back['x'])} vs {len(expected)}")
     check("roundtrip_columns_preserved", set(back) == {"x", "y", "z", "id"}, str(list(back)))
     back_info = inspect_file(out)
-    check("roundtrip_readable_as_genericio", back_info.filetype == "GenericIO")
+    check("roundtrip_readable_as_genericio", back_info.reader == "GenericIO")
     check("roundtrip_phys_scale_preserved",
           save_mod._phys3(back_info.attributes.get("phys_scale")) == [64.0, 64.0, 64.0],
           str(back_info.attributes))

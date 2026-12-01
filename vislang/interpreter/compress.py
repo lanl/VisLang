@@ -32,10 +32,10 @@ def compress(
     Returns a new Cut whose .data holds the decompressed values and whose
     .compression_info reports each variable's ratio, error and method.
     """
-    if cut.filetype != 'HDF5':
+    if cut.reader != 'HDF5':
         raise ValueError(
             f"compress() only supports HDF5 sources, but this one is "
-            f"{cut.filetype}. The compressor writes through h5py's "
+            f"{cut.reader}. The compressor writes through h5py's "
             f"SPERR/Zstd filters, so the source must be HDF5 for now; narrow "
             f"with region()/subsample() instead to cut the result down.")
 

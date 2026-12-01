@@ -126,7 +126,7 @@ def test_npz_reader():
              vy=np.ones((4, 5, 6)), vz=np.ones((4, 5, 6)), time=np.array(2.5),
              label=np.array(["run7"]), sieve_provenance=np.array("x"))
     info = inspect_file(g)
-    check("npz: Tier-0 reader", info.filetype == "npz", info.filetype)
+    check("npz: Tier-0 reader", info.reader == "npz", info.reader)
     check("npz: one shared 3-D shape is a grid",
           info.grid == (4, 5, 6) and info.rows is None, (info.grid, info.rows))
     check("npz: vx/vy/vz on a grid are not taken for coordinates", info.positions is None,

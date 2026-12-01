@@ -51,19 +51,19 @@ def have_pyvista():
         return f"pyvista not installed ({type(e).__name__})"
 
 
-def grid_info(shape=(3, 4, 5), geometry=None, filetype="HDF5"):
+def grid_info(shape=(3, 4, 5), geometry=None, reader="HDF5"):
     """A materialized grid result."""
     data = {"rho": np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)}
-    return Cut("src", filetype, data, list(data), geometry=geometry)
+    return Cut("src", reader, data, list(data), geometry=geometry)
 
 
-def point_info(n=6, filetype="GenericIO"):
+def point_info(n=6, reader="GenericIO"):
     """A materialized point-cloud result, with positions identified."""
     data = {"x": np.linspace(0.0, 5.0, n, dtype=np.float32),
             "y": np.linspace(5.0, 0.0, n, dtype=np.float32),
             "z": np.zeros(n, dtype=np.float32),
             "rho": np.arange(n, dtype=np.float32)}
-    return Cut("src", filetype, data, list(data), positions=("x", "y", "z"))
+    return Cut("src", reader, data, list(data), positions=("x", "y", "z"))
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +265,7 @@ def test_degrade_and_series():
         check("explicit_vti_raises_on_points", "resampling" in str(e), str(e))
 
     # A VTK-typed source whose result VTK cannot hold degrades with a reason.
-    mixed = grid_info(filetype="VTK")
+    mixed = grid_info(reader="VTK")
     mixed.data["flat"] = np.zeros(4, dtype=np.float32)
     out = save_mod.save_cut(mixed, os.path.join(TMP, "mixed_degrade"))
     check("degrade_to_npz", out.endswith(".npz") and os.path.exists(out))
@@ -304,13 +304,13 @@ def test_degrade_and_series():
     # Preserving a VTK series picks the extension from what the result IS, so a
     # point-cloud series round-trips as .vtp instead of hitting the .vti default
     # and degrading to npz.
-    vtk_pts = [("0", point_info(filetype="VTK")), ("1", point_info(filetype="VTK"))]
+    vtk_pts = [("0", point_info(reader="VTK")), ("1", point_info(reader="VTK"))]
     pf = save_mod.save_timeseries(vtk_pts, os.path.join(TMP, "vtk_pts_series"), "VTK")
     check("series_preserve_points_uses_vtp",
           sorted(os.listdir(pf)) == ["timestep#0.vtp", "timestep#1.vtp",
                                      "vtk_pts_series.pvd"],
           os.listdir(pf))
-    vtk_grid = [("0", grid_info(filetype="VTK")), ("1", grid_info(filetype="VTK"))]
+    vtk_grid = [("0", grid_info(reader="VTK")), ("1", grid_info(reader="VTK"))]
     gf = save_mod.save_timeseries(vtk_grid, os.path.join(TMP, "vtk_grid_series"), "VTK")
     check("series_preserve_grid_uses_vti",
           sorted(os.listdir(gf)) == ["timestep#0.vti", "timestep#1.vti",
@@ -339,7 +339,7 @@ def test_reader():
 
     check("dispatch_vti_to_vtk", isinstance(get_adapter(vti), VTKAdapter))
     info = inspect_file(vti)
-    check("read_filetype", info.filetype == "VTK", info.filetype)
+    check("reader_name", info.reader == "VTK", info.reader)
     check("read_dimensions", info.grid == (3, 4, 5), info.grid)
     check("read_geometry",
           info.geometry == geo.Uniform((1.0, 2.0, 3.0), (0.5, 0.5, 0.5)), info.geometry)

@@ -63,9 +63,9 @@ _EXT_FORMAT = {".npz": "npz", ".h5": "hdf5", ".hdf5": "hdf5", ".hdf": "hdf5",
                ".vti": "vtk", ".vts": "vtk", ".vtp": "vtk", ".vtk": "vtk",
                ".vtkhdf": "vtk",
                ".nc": "netcdf4", ".nc4": "netcdf4"}
-# Source filetype -> writer format key (formats we can round-trip). Anything not
+# Source reader name -> writer format key (formats we can round-trip). Anything not
 # here falls back to npz.
-_FILETYPE_FORMAT = {"HDF5": "hdf5", "npz": "npz", "GenericIO": "genericio",
+_READER_FORMAT = {"HDF5": "hdf5", "npz": "npz", "GenericIO": "genericio",
                     "VTK": "vtk"}
 # Writer format key -> default file extension. GenericIO snapshots are named by
 # convention, not extension (`m000p-499.haloproperties`), so preserving that
@@ -491,7 +491,7 @@ def _vtkhdf_attach(out, blob, stamp):
 # A netCDF-4 file IS an HDF5 file — the library adds a convention on top (named
 # dimensions, _NCProperties, the `history` attribute), it does not change the
 # container, and h5py still reads the result. `.nc` is an explicit conversion
-# target only: it is deliberately absent from _FILETYPE_FORMAT, because the
+# target only: it is deliberately absent from _READER_FORMAT, because the
 # netCDF reader reads netCDF-3 and this writer writes netCDF-4, so preserving
 # a netCDF source's format is not what it would do. `.hdf5` keeps going
 # through h5py.
@@ -607,7 +607,7 @@ def _reject_unsupported_ext(path):
                          f".vti or .vts for a grid, .vtp for a point set.")
 
 
-def _requested_format(path, source_filetype):
+def _requested_format(path, source_reader):
     """(fmt, ext, explicit): the format an extension the caller wrote asks for
     (which wins), else the one that preserves the source's format — npz when
     there is no writer for it."""
@@ -615,7 +615,7 @@ def _requested_format(path, source_filetype):
     ext = os.path.splitext(path)[1].lower()
     if ext in _EXT_FORMAT:
         return _EXT_FORMAT[ext], ext, True
-    fmt = _FILETYPE_FORMAT.get(source_filetype, "npz")
+    fmt = _READER_FORMAT.get(source_reader, "npz")
     return fmt, _FORMAT_EXT[fmt], False
 
 
@@ -698,8 +698,8 @@ def save_cut(cut, path):
     """Write one Cut to `path`, preserving its source's format (or
     honoring an explicit .npz/.hdf5/.gio/.vti/.vts/.vtp/.vtk/.vtkhdf/.nc
     extension on the path). Returns the path."""
-    fmt, ext, explicit = _requested_format(path, cut.filetype)
-    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, cut.filetype, [cut], path)
+    fmt, ext, explicit = _requested_format(path, cut.reader)
+    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, cut.reader, [cut], path)
     out = path if explicit else path + ext
     stamp = _stamp(cut, out, fmt, degraded_from=degraded)
     try:
@@ -717,34 +717,34 @@ def save_cut(cut, path):
     return out
 
 
-def _series_format(path, source_filetype, cuts):
+def _series_format(path, source_reader, cuts):
     """(fmt, out_dir, ext, note, degraded) for a sink that writes many files —
     a timeseries, or named boxes. Format follows the SAME rule as the single-file
     case — an extension the caller wrote wins, else the source's format is
     preserved (npz fallback; for GenericIO the extension is empty, as its
     snapshots carry none). With an extension, the directory takes the stem:
     `roi.vti` -> `roi/`."""
-    fmt, ext, explicit = _requested_format(path, source_filetype)
+    fmt, ext, explicit = _requested_format(path, source_reader)
     if explicit:
         path = os.path.splitext(path)[0]
-    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, source_filetype,
+    fmt, ext, note, degraded = _choose_format(fmt, ext, explicit, source_reader,
                                               cuts, f"{path}/")
     return fmt, path, ext, note, degraded
 
 
-def _choose_format(fmt, ext, explicit, source_filetype, cuts, where):
+def _choose_format(fmt, ext, explicit, source_reader, cuts, where):
     """(fmt, ext, note, degraded): the writer for every one of `cuts`, decided
     before any is written, so an output is never a mix of formats. A format
     that cannot take one of them is a request refused when the caller wrote
     its extension (`where` names the output), and otherwise degrades the
     whole output to npz, with a note saying why."""
     if fmt == "npz":
-        if explicit or source_filetype in (None, "npz"):
+        if explicit or source_reader in (None, "npz"):
             return fmt, ext, "", None
         # A model-read source registers as "<Format> (LLM)", which no writer
         # claims — say so plainly rather than implying a writer might appear.
-        how = " (LLM-read source)" if str(source_filetype).endswith(" (LLM)") else ""
-        return fmt, ext, f" (no writer for {source_filetype}{how}; wrote npz)", None
+        how = " (LLM-read source)" if str(source_reader).endswith(" (LLM)") else ""
+        return fmt, ext, f" (no writer for {source_reader}{how}; wrote npz)", None
     if fmt == "vtk":
         if not explicit:
             # Preserving a VTK source: name the file after what the result is
@@ -830,7 +830,7 @@ def _write_pvd(root, entries, ext):
     return out
 
 
-def save_timeseries(per_step, path, source_filetype):
+def save_timeseries(per_step, path, source_reader):
     """Write a folder (timeseries) result: one file per timestep into a
     directory, named `timestep#N.<ext>`. The output folder is itself a valid
     timeseries readable by source()/timesteps().
@@ -847,7 +847,7 @@ def save_timeseries(per_step, path, source_filetype):
     than swallowed — unlike the single-file case, degrading halfway would leave
     a half-converted folder."""
     fmt, path, ext, note, degraded = _series_format(
-        path, source_filetype, [c for _, c in per_step])
+        path, source_reader, [c for _, c in per_step])
     side = _write_series(per_step, path, fmt, ext, degraded)
     if side:
         note += f"; provenance -> {os.path.basename(side)}"
@@ -859,7 +859,7 @@ def save_timeseries(per_step, path, source_filetype):
     return path
 
 
-def save_tagged_series(per_tag, path, source_filetype):
+def save_tagged_series(per_tag, path, source_reader):
     """Named boxes over a timeseries: one series per tag, written to
     `<dir>/<tag>/timestep#N.<ext>` — each tag folder a valid timeseries that
     source() reads back, holding only the timesteps that tag's box exists at —
@@ -868,7 +868,7 @@ def save_tagged_series(per_tag, path, source_filetype):
     once for every tag. Returns `<dir>`."""
     from vislang.runtime import provenance
     fmt, root, ext, note, degraded = _series_format(
-        path, source_filetype, [c for _, steps in per_tag for _, c in steps])
+        path, source_reader, [c for _, steps in per_tag for _, c in steps])
     os.makedirs(root, exist_ok=True)
     entries, n = [], 0
     for tag, per_step in per_tag:
@@ -884,14 +884,14 @@ def save_tagged_series(per_tag, path, source_filetype):
     return root
 
 
-def save_tagged(per_tag, path, source_filetype):
+def save_tagged(per_tag, path, source_reader):
     """Named boxes on one file: `<dir>/<tag>.<ext>` per tag (each carrying its
     own provenance record), plus, for .vti/.vts/.vtp, `<dir>/<dir>.pvd` so ParaView
     opens every box at once. `per_tag` is [(tag, cut)]. One format for every
     tag, decided before anything is written. Returns `<dir>`."""
     from vislang.runtime import provenance
     fmt, root, ext, note, degraded = _series_format(
-        path, source_filetype, [c for _, c in per_tag])
+        path, source_reader, [c for _, c in per_tag])
     os.makedirs(root, exist_ok=True)
     extra = ""
     for tag, cut in per_tag:

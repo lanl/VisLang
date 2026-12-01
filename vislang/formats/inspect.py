@@ -241,7 +241,7 @@ def _build_remote_info(uri, meta, positions):
     is returned and the tree kept for the binding offer."""
     info = SourceInfo.from_wire(uri, meta.get("schema", {}))
     tree = meta.get("schema_tree")
-    if info.filetype == "HDF5" and tree:
+    if info.reader == "HDF5" and tree:
         try:
             from vislang.formats import schema_binding
             binding = schema_binding.load_cached_binding(schema_binding.schema_signature(tree))

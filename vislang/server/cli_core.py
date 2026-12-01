@@ -55,7 +55,7 @@ def _binding_offer(filepath, info):
     binding force-disabled, or a binding is already frozen — then the listing
     above is already the rich one). Works for a remote source via the schema tree
     the remote inspect already shipped (info.schema_tree)."""
-    if info.filetype != "HDF5" or os.environ.get("VISLANG_NO_BINDING"):
+    if info.reader != "HDF5" or os.environ.get("VISLANG_NO_BINDING"):
         return ""
     try:
         from vislang.formats import schema_binding

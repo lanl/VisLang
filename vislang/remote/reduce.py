@@ -743,7 +743,7 @@ def _note_remote_provenance(schema, prefix, have, fetched, missing, fetched_byte
     if not provenance.active():
         return
     provenance.note_source(columns=(schema or {}).get("variables"),
-                           filetype=(schema or {}).get("filetype"))
+                           reader=(schema or {}).get("filetype"))
     groups = {}
     if have:
         groups["cache"] = {"columns": list(have)}
@@ -1810,7 +1810,7 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
             provenance.note_region_box(label, boxes, tag=t)
     if provenance.active():
         provenance.note_source(columns=schema.get("variables"),
-                               filetype=schema.get("filetype"))
+                               reader=schema.get("filetype"))
         groups = {}
         if reused_pairs:
             groups["cache"] = {"columns": list(project),

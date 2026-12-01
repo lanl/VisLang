@@ -82,10 +82,10 @@ def estimate_render_cost(filepath, budget_mb=256):
 
     report = {
         'filepath': filepath,
-        'filetype': info.filetype,
+        'filetype': info.reader,
         'budget_mb': budget_mb,
         'file_mb': file_mb,
-        'read_reducible': info.filetype in _READ_REDUCIBLE,
+        'read_reducible': info.reader in _READ_REDUCIBLE,
         'recommended_factor': None,     # subsample() factor: int stride (grid) / fraction (points)
         'recommended_spec': None,       # the spec line to paste into spec.py
     }
@@ -141,7 +141,7 @@ def _estimate_particles(report, info, n, budget_mb):
     report.update(modality='points', n_particles=n,
                   payload_mb=round(payload_mb, 1),
                   density_volume_mb=round(density_mb, 1))
-    read_note = (f"{info.filetype} reads full columns then subsamples, so this trims the "
+    read_note = (f"{info.reader} reads full columns then subsamples, so this trims the "
                  f"browser payload + memory, NOT the disk read"
                  + (f" (~{report['file_mb']:.0f} MB read regardless)." if report['file_mb']
                     else "."))
@@ -468,11 +468,11 @@ def estimate_plan_cost(*, info, narrowing, site, n_timesteps=1, sink_kind=None,
             read_mb = output_mb if kept is None else _bytes_mb(info, read_set, selected)
         elif col_pushdown:
             read_mb = _bytes_mb(info, read_set, full)
-            notes.append(f"{info.filetype} reads full columns then slices — disk "
+            notes.append(f"{info.reader} reads full columns then slices — disk "
                          f"read is the full length, not the subsample.")
         else:
             read_mb = _bytes_mb(info, list(info.variables), full)
-            notes.append(f"{info.filetype} reads the whole file then slices in memory.")
+            notes.append(f"{info.reader} reads the whole file then slices in memory.")
     elif read_mb_override is not None:
         read_mb = read_mb_override
     elif site == 'local':

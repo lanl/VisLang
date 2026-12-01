@@ -160,7 +160,7 @@ def get_adapter(filepath, skip_user=False):
 
 def _adapter_for_name(name):
     """The adapter (class or generated instance) whose name a SourceInfo
-    carries as its filetype, or None."""
+    carries as its reader, or None."""
     adapter = BUILTIN_BY_NAME.get(name)
     if adapter is not None:
         return adapter
@@ -180,7 +180,7 @@ def adapter_class(adapter):
 def adapter_capabilities(info):
     """{flag: value} for the reader behind a SourceInfo, so the planner can
     price and plan a read without making a reader."""
-    found = _adapter_for_name(info.filetype)
+    found = _adapter_for_name(info.reader)
     cls = FormatAdapter if found is None else adapter_class(found)
     return {"strided_read": cls.supports_strided_read,
             "column_pushdown": cls.supports_column_pushdown,
@@ -190,8 +190,8 @@ def adapter_capabilities(info):
 
 
 def get_adapter_for_info(info):
-    """The reader that inspected `info`, found by its filetype."""
-    found = _adapter_for_name(info.filetype)
+    """The reader that inspected `info`, found by its name."""
+    found = _adapter_for_name(info.reader)
     if found is not None:
         return found() if isinstance(found, type) else found
-    raise UnsupportedFormatError(f"No adapter for filetype {info.filetype!r}")
+    raise UnsupportedFormatError(f"No reader named {info.reader!r}")

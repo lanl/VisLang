@@ -36,8 +36,8 @@ def check(name, cond, detail=""):
     print(f"  ok  {name}")
 
 
-def info(filetype, shape=CHANNEL, variables=("u",), itemsize=8):
-    return SourceInfo("f", filetype, list(variables), grid=shape,
+def info(reader, shape=CHANNEL, variables=("u",), itemsize=8):
+    return SourceInfo("f", reader, list(variables), grid=shape,
                        itemsizes={v: itemsize for v in variables})
 
 

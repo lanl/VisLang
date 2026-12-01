@@ -129,7 +129,7 @@ def test_hdf5_subclass():
     check("leaves other HDF5 to the built-in", get_adapter(plain).name == "HDF5")
     info = inspect_file(sim)
     check("inspect names the variables", info.variables == ["density", "temp"]
-          and info.filetype == "Mysim")
+          and info.reader == "Mysim")
     out = os.path.join(WORK, "sim_box.npz")
     run(save(region(fields(source(sim), ["temp"]), x=(2, 6), y=(1, 5), z=(0, 3)), out))
     check("a saved region holds exactly the stored cells",
@@ -161,7 +161,7 @@ def test_fallback():
     ua.add(write("aaa_greedy.py", failing))          # sorts first: asked first
     plain = os.path.join(WORK, "plain.h5")
     check("a claimed-then-failed file falls back to the next reader",
-          inspect_file(plain).filetype == "HDF5")
+          inspect_file(plain).reader == "HDF5")
     check("test reports the failure",
           do_adapter_test(plain).startswith("ADAPTER TEST FAILED"))
     odd = write("odd.bin", "nothing reads this")

@@ -212,5 +212,5 @@ def _settle(info, data, geometry, narrowing, variables, extra, done=0):
     for op in narrowing.post_ops:          # a block's value sits at its centre
         if isinstance(op, Coarsen):
             geometry = geo.coarsened(geometry, op.factors)
-    return Cut(info.filepath, info.filetype, data, variables, positions=info.positions,
+    return Cut(info.filepath, info.reader, data, variables, positions=info.positions,
                geometry=geometry, attributes=copy.deepcopy(info.attributes))

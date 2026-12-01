@@ -207,7 +207,7 @@ def _wrap_and_register(mod, fallback_ext=None):
         exts.append(fallback_ext)
 
     # Unique registry name: two formats claiming the same FILETYPE must not
-    # silently shadow each other (SourceInfo.filetype routes reads back to it).
+    # silently shadow each other (SourceInfo.reader routes reads back to it).
     name = f"{filetype} (LLM)"
     if name in {a.name for a in generated_readers()} and fallback_ext:
         name = f"{filetype}{fallback_ext} (LLM)"

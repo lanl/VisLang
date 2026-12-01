@@ -157,7 +157,7 @@ def _inspect_report(path):
         return _fail(f"{type(e).__name__}: {e}")
 
     schema_tree = None
-    if info.filetype == "HDF5":
+    if info.reader == "HDF5":
         try:
             from vislang.formats import schema_binding
             schema_tree = schema_binding.extract_schema(path)
@@ -174,7 +174,7 @@ def _inspect_report(path):
             # Bytes per element, for the caller's cost estimate (honest byte
             # math instead of a 4 B/element guess); the catalog keeps them.
             "itemsizes": {k: int(v) for k, v in (info.itemsizes or {}).items()},
-            "filetype": info.filetype,
+            "filetype": info.reader,
             # Where the grid sits (origin + spacing, or "points listed") — what
             # the caller needs to read a region in the file's own coordinates.
             "geometry": _geometry_desc(info),
@@ -270,7 +270,7 @@ def _run_single(text, out):
             "variables": list(info.variables),
             "dimensions": info.wire_dimensions(),
             "positions": list(info.positions) if info.positions else None,
-            "filetype": info.filetype,
+            "filetype": info.reader,
             # The caller stores this schema over the login-node one, so leaving
             # attributes out erased GenericIO's phys_scale/dtypes from the catalog
             # and the loaded result — and a .gio save of it then refused.
@@ -419,7 +419,7 @@ def _run_folder_delta(text, manifest_path, outdir, dedupe_geometry=False):
                     schema = {"variables": list(info.variables),
                               "dimensions": info.wire_dimensions(),
                               "positions": list(info.positions) if info.positions else None,
-                              "filetype": info.filetype,
+                              "filetype": info.reader,
                               "attributes": _jsonable_attrs(info.attributes),
                               "geometry": _geometry_desc(info),
                               "itemsizes": {k: int(v) for k, v in

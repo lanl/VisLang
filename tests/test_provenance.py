@@ -627,7 +627,7 @@ def test_netcdf():
 
     check("resolve_nc", save_mod._requested_format("o.nc", "HDF5") == ("netcdf4", ".nc", True))
     check("nc_is_not_a_preservation_target",
-          "netcdf4" not in save_mod._FILETYPE_FORMAT.values())
+          "netcdf4" not in save_mod._READER_FORMAT.values())
 
     d = os.path.join(TMP, "nc")
     os.makedirs(d, exist_ok=True)

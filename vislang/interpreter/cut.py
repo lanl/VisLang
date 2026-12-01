@@ -14,7 +14,7 @@ class Cut:
     ones its format needs (GenericIO's box size, a netCDF history line).
     """
     filepath: str
-    filetype: str
+    reader: str                   # the reader that read it (SourceInfo.reader)
     data: dict
     variables: list
     positions: tuple | None = None
