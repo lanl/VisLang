@@ -7,12 +7,17 @@
 | `download.py` | ssh / rsync / scp transport, connection probes, the askpass session |
 | `hosts.py` | per-host config — interpreter, repo path, tmp dir — from `.vislang/hosts.json` or env |
 | `catalog.py` | the local extent cache, so a repeat request fetches only `need − have` |
+| `ship.py` | copy the caller's trusted readers to the host by hash, and the executor flags that name them |
 
 ## Two rules that do not bend
 
-**Never run code that crossed the network.** A pipeline travels as JSON and is
+**Never run code the caller did not trust.** A pipeline travels as JSON and is
 rebuilt through `dsl/ast_serialize.py`'s allowlist. The executor is a fixed,
-audited artifact; the request is inert data. The LLM binding path is disabled
+audited artifact; the request is inert data. The one kind of code that crosses
+is a reader file the caller's ledger trusts (`formats/readers.py`): `ship.py`
+copies it to `~/.vislang/readers/<sha256>.py` once per host, and the executor,
+told by `--readers`/`--ladder` which hashes to trust, refuses a file whose bytes
+do not match its name. The LLM binding path is disabled
 outright inside the executor — a reducer must be deterministic.
 
 **Never allocate.** Under `VISLANG_SRUN_JOBID=auto` a reduce `srun`-steps into a

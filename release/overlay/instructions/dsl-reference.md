@@ -13,7 +13,7 @@ Before any bulk read, every chain is checked against the source's schema: field
 names, axis names, bounds, timestep coverage. Errors at this stage cost
 milliseconds. Fix the spec instead of working around the check.
 
-## source(uri, positions=None)
+## source(uri, reader=None, positions=None)
 
 The dataset at the head of a chain.
 
@@ -23,6 +23,11 @@ The dataset at the head of a chain.
   - a remote file or folder, as `ssh://[user@]host/path` or `user@host:/path`
     (read `remote.md` first).
 - Glob patterns (`*`, `?`, `[`) are rejected. Point at one file or one folder.
+- `reader` names the reader to use instead of the one Sieve would pick: a
+  built-in's name (`"hdf5"`), a trusted reader's name, or the path of a reader
+  file, as in `source("/data/run1.h5", "MySim")`. It runs only if it is
+  trusted (`sieve adapter add`, or accepted by `submit_adapter`); naming a file
+  you just wrote does not trust it. Pass the same `reader=` to `inspect`.
 - `positions=("x", "y", "z")` names the coordinate variables of point data. Use
   it only when `inspect` could not detect them.
 

@@ -68,9 +68,13 @@ SCHEMA_VERSION = 5
 _SCHEMA_VERSION_KEY = "schema_version"
 
 
-def make_source_id(uri, size, mtime, header_hash=""):
-    """Stable short identity for a remote source without hashing its bytes."""
+def make_source_id(uri, size, mtime, header_hash="", reader=None):
+    """Stable short identity for a remote source without hashing its bytes.
+    A reader the source names (its key) is part of it: two readers of one file
+    may disagree on its variables, so their extents never mix."""
     blob = f"{uri}|{size}|{mtime}|{header_hash}".encode()
+    if reader is not None:
+        blob += f"|{reader}".encode()
     return hashlib.sha256(blob).hexdigest()[:16]
 
 

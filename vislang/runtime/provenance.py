@@ -329,12 +329,26 @@ def note_source(read_from=None, info=None, fingerprint=None, site=None,
             src["columns"] = list(columns)
         if reader:
             src["filetype"] = reader
+        if src.get("filetype"):
+            sha = _reader_sha256(src["filetype"])
+            if sha:
+                src["reader_sha256"] = sha
         if site == "local" and read_from and os.path.isfile(read_from):
             link = parent_link(read_from)
             if link:
                 src["derived_from"] = link
     except Exception:
         pass
+
+
+def _reader_sha256(name):
+    """The hash of the reader file called `name`, when it is one from the
+    ledger rather than one of Sieve's own: the exact code that read the input."""
+    try:
+        from vislang.formats import readers
+        return getattr(readers.by_name(name), "_sieve_sha256", None)
+    except Exception:
+        return None
 
 
 def note_timesteps(steps):
@@ -1035,6 +1049,9 @@ def _assemble(per_step, out_path, fmt, degraded_from, series):
     # --- input -------------------------------------------------------------
     inp = {"uri": src.get("uri"), "format": _in_format(src.get("filetype")),
            "fields": src.get("columns")}
+    if src.get("reader_sha256"):
+        inp["reader"] = {"name": src.get("filetype"),
+                         "sha256": src["reader_sha256"]}
     label = per_step[0][0]
     input_bytes = None
     if series:
@@ -1206,7 +1223,7 @@ _BLOCK_KEYS = {"logical", "input", "resolved", "output", "realization",
 # and `realization` stands apart from `logical`. Purely visual: a blank line
 # after a `|` block is outside its value (clip and strip chomping drop it).
 _BLANK_BEFORE = {"spec_explanation", "realization"}
-_QUOTED_KEYS = {"data_sha256", "head64k_sha256", "derived_from", "run",
+_QUOTED_KEYS = {"data_sha256", "head64k_sha256", "sha256", "derived_from", "run",
                 "commit", "subsample_random_seed"}
 _WIDTH = 120
 _PLAIN = re.compile(r"^[A-Za-z_][A-Za-z0-9_./+-]*$")

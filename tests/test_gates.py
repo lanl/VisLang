@@ -235,7 +235,7 @@ def test_inspect_never_copies():
     from fakes_remote import ORIGINALS
     real, faked = inspect._run_remote_inspect, inspect._inspect_remote
     inspect._inspect_remote = ORIGINALS["inspect._inspect_remote"]   # the real path
-    inspect._run_remote_inspect = lambda conn, path: None    # no reducer on the host
+    inspect._run_remote_inspect = lambda conn, path, reader=None: None   # no reducer on the host
     try:
         f0 = len(FETCHES)
         text = do_inspect(f"u@fakehost:{f}")

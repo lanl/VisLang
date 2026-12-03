@@ -718,7 +718,8 @@ def _estimate_remote(src, middle, sink, steps, mode, has_narrowing, n_timesteps=
     uri = schema_uri or src.uri
     try:
         with timing.phase("inspect", uri=uri):
-            info = inspect_source(uri, positions=src.positions, allow_fetch=False)
+            info = inspect_source(uri, positions=src.positions, allow_fetch=False,
+                                    reader=src.reader)
     except SchemaUnavailable as e:
         # `estimate` promises a check and a price. If neither can be produced, the
         # command failed — reporting OK would be a green light for a request
@@ -1117,7 +1118,7 @@ def _plan_local(src, middle, sink, terminal, dry_run, source_uri, steps, confirm
     # These two phases are the "cost of a rejected request": everything up to and
     # including validate_narrowing happens on metadata, before any bulk read.
     with timing.phase("inspect", uri=source_uri):
-        info = inspect_file(source_uri, positions=src.positions)
+        info = inspect_file(source_uri, positions=src.positions, reader=src.reader)
     # The on-disk size of what we were pointed at, so a local run reports the same
     # "how much did we avoid touching" denominator the remote paths do.
     try:
@@ -1193,7 +1194,7 @@ def _plan_local_tagged(src, middle, sink, terminal, dry_run, source_uri, steps,
     middles = {t: for_tag(middle, t) for t in tags}
     plan = {None: tags}
     with timing.phase("inspect", uri=source_uri):
-        info = inspect_file(source_uri, positions=src.positions)
+        info = inspect_file(source_uri, positions=src.positions, reader=src.reader)
     try:
         timing.note(source_bytes=os.path.getsize(source_uri))
     except OSError:
@@ -1382,13 +1383,13 @@ def _plan_folder(src, middle, ts_nodes, sink, terminal, dry_run, confirm=False):
     # Plan + estimate off the first timestep (metadata only); a series shares
     # its schema, so cost scales with the steps (or boxes) selected.
     with timing.phase("inspect", uri=files[0][1], n_timesteps=len(files)):
-        info0 = inspect_file(files[0][1], positions=src.positions)
+        info0 = inspect_file(files[0][1], positions=src.positions, reader=src.reader)
     provenance.note_source(info=info0, site="local")
     with timing.phase("lower"):
         if moving or tagged is not None:                # every box, before any read
             paths = dict(files)
             _check_boxes(info0, middles, plan, own_info=lambda lab: inspect_file(
-                paths[lab], positions=src.positions))
+                paths[lab], positions=src.positions, reader=src.reader))
         lowered0 = {t: _lower(info0, middles[t], [], label=firsts[t])[0] for t in tags}
     sink_kind = sink.kind if sink is not None else None
     if tagged is None:
@@ -1440,7 +1441,7 @@ def _plan_folder(src, middle, ts_nodes, sink, terminal, dry_run, confirm=False):
         for i, (label, path) in enumerate(files):
             here = plan[label]
             try:                                      # name the failing timestep
-                info = inspect_file(path, positions=src.positions)
+                info = inspect_file(path, positions=src.positions, reader=src.reader)
                 if i == 0:                            # echo the schema once
                     _trace(steps, _describe_schema(info, path))
                 clip_notes = []
@@ -1629,6 +1630,7 @@ def _plan_remote_folder(src, middle, ts_nodes, sink, terminal, dry_run, approval
         timing.note(selected_timesteps=len(files),
                     source_bytes=int(sum(f[2] for f in files)))
         from vislang.remote.catalog import make_source_id
+        from vislang.formats.readers import pin_key
         try:
             from vislang.remote.reduce import folder_cache_share
             share = None if plan is not None else folder_cache_share(src, middle, files)
@@ -1636,8 +1638,8 @@ def _plan_remote_folder(src, middle, ts_nodes, sink, terminal, dry_run, approval
             share = None
         return _estimate_remote(src, middle, sink, steps, mode, has_narrowing,
                                 n_timesteps=len(files), schema_uri=files[0][1],
-                                plan=plan, sid=make_source_id(*files[0][1:4]),
-                                share=share)
+                                plan=plan, share=share,
+                                sid=make_source_id(*files[0][1:4], reader=pin_key(src.reader)))
 
     # Execute: one remote job for the whole folder (gates mirror _plan_remote).
     steps = []
@@ -1729,7 +1731,7 @@ def _plan_remote_folder(src, middle, ts_nodes, sink, terminal, dry_run, approval
         timing.note(route="held_budget")
         return held
     steps.append(f"fetched timesteps {src.uri} -> {local}")
-    local_src = SourceNode(uri=local, positions=src.positions)
+    local_src = SourceNode(uri=local, positions=src.positions, reader=src.reader)
     res = _plan_folder(local_src, middle, ts_nodes, sink, terminal, dry_run=False,
                        confirm=approved or approval.budget)
     res["uri"] = src.uri                                 # report the original remote uri

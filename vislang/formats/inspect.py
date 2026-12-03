@@ -26,7 +26,7 @@ import re
 import sys
 
 from vislang.formats.source_info import SourceInfo
-from vislang.formats.schema import Schema
+from vislang.formats.reader_check import as_schema
 from vislang.formats.adapters import get_adapter, UnsupportedFormatError, NeedsAdapterError
 
 # scheme:// or user@host:
@@ -38,11 +38,18 @@ def is_remote(uri):
     return bool(_REMOTE.match(uri))
 
 
-def inspect_file(filepath, positions=None):
+def inspect_file(filepath, positions=None, reader=None):
     """LOCAL primitive: read one on-disk file's metadata into a SourceInfo.
-    Stays transport-blind — remote resolution is inspect_source's job."""
-    reader, schema = _inspect_with(get_adapter(filepath), filepath)
-    info = SourceInfo.from_schema(filepath, reader.name, schema)
+    Stays transport-blind — remote resolution is inspect_source's job.
+
+    `reader` names the reader to use (readers.resolve: a name, a key, or a
+    trusted reader file); without one, the ladder picks."""
+    if reader is not None:
+        adapter = _named_reader(reader, filepath)
+        schema = as_schema(adapter.inspect(filepath))
+    else:
+        adapter, schema = _inspect_with_ladder(filepath)
+    info = SourceInfo.from_schema(filepath, adapter.name, schema)
     # Resolve which variables are spatial coordinates once, at the format
     # boundary, so render/etc. stay meaning-blind. None when there are no
     # explicit coordinate variables (e.g. a grid).
@@ -50,33 +57,40 @@ def inspect_file(filepath, positions=None):
     return info
 
 
-def _inspect_with(reader, filepath):
-    """(reader, its Schema of filepath). A user's reader that claimed the file
-    and then failed on it hands the file to the next reader in line, with a
-    warning that names it; if no other reader takes the file, its own error
-    stands."""
-    from vislang.formats import user_adapters
-    if not user_adapters.is_user_adapter(reader):
-        return reader, reader.inspect(filepath)
-    try:
-        return reader, as_schema(reader.inspect(filepath))
-    except Exception as e:
+def _named_reader(reader, filepath):
+    """The reader a source names, for `filepath`: asked whether it claims the
+    file only in passing — naming a reader is how a file it would not claim
+    gets read."""
+    from vislang.formats import readers
+    cls = readers.resolve(reader)
+    if not os.path.exists(filepath):
+        raise FileNotFoundError(f"File not found: {filepath}")
+    return cls()
+
+
+def _inspect_with_ladder(filepath):
+    """(reader, its Schema of filepath), from the first reader on the ladder
+    that claims the file. A reader from the ledger that claimed the file and
+    then failed on it hands the file to the next one in line, with a warning
+    that names it; if no other reader takes the file, its own error stands."""
+    from vislang.formats import readers
+    skip, first_error = [], None
+    while True:
         try:
-            fallback = get_adapter(filepath, skip_user=True)
+            reader = get_adapter(filepath, skip=skip)
         except (NeedsAdapterError, UnsupportedFormatError):
-            raise e from None
-        print(f"[Sieve] adapter {reader.name!r} claimed {filepath} but failed: "
-              f"{type(e).__name__}: {e}. Reading it with {fallback.name!r} instead.",
-              file=sys.stderr)
-        return fallback, fallback.inspect(filepath)
-
-
-def as_schema(result):
-    """A user reader's inspect() result, checked to be a Schema."""
-    if not isinstance(result, Schema):
-        raise TypeError(f"inspect() returned {type(result).__name__}, not a Schema "
-                        f"(see the template: sieve adapter new)")
-    return result
+            if first_error is not None:
+                raise first_error from None
+            raise
+        if not readers.is_ledger_reader(reader):
+            return reader, reader.inspect(filepath)
+        try:
+            return reader, as_schema(reader.inspect(filepath))
+        except Exception as e:
+            first_error = first_error or e
+            skip.append(type(reader))
+            print(f"[Sieve] reader {reader.name!r} claimed {filepath} but failed: "
+                  f"{type(e).__name__}: {e}. Asking the next reader.", file=sys.stderr)
 
 
 def _auto_positions(info):
@@ -127,7 +141,7 @@ class SchemaUnavailable(Exception):
         self.size = size
 
 
-def inspect_source(uri, positions=None, allow_fetch=True):
+def inspect_source(uri, positions=None, allow_fetch=True, reader=None):
     """Site-aware inspect for the authoring tools. Local path -> inspect_file;
     remote URI -> inspected next to the data (or fetched, if no key auth).
 
@@ -135,8 +149,8 @@ def inspect_source(uri, positions=None, allow_fetch=True):
     move bulk data (the `estimate` path — pricing a request cannot be allowed to
     pay for it) gets SchemaUnavailable instead of a silent multi-GB download."""
     if is_remote(uri):
-        return _inspect_remote(uri, positions, allow_fetch=allow_fetch)
-    return inspect_file(uri, positions=positions)
+        return _inspect_remote(uri, positions, allow_fetch=allow_fetch, reader=reader)
+    return inspect_file(uri, positions=positions, reader=reader)
 
 
 # ---------------------------------------------------------------------------
@@ -158,36 +172,44 @@ def _remote_conn(uri):
     return conn, remote_path
 
 
-def _run_remote_inspect(conn, remote_path):
+def _run_remote_inspect(conn, remote_path, reader=None):
     """Ship `vislang_exec.py --inspect` to the remote (metadata only, generic
-    HDF5 names) and return its parsed meta dict, or None on failure."""
+    HDF5 names) and return its parsed meta dict, or None on failure. The
+    caller's trusted readers go with it (remote/ship.py), and `reader`, when
+    a source names one, is passed by key."""
     import shlex
+    from vislang.formats import readers
     from vislang.remote.download import run_remote
     from vislang.remote.reduce import _parse_meta
     from vislang.remote.hosts import remote_python, remote_repo
+    from vislang.remote.ship import reader_flags
     py = remote_python(conn.host)
     repo = remote_repo(conn.host)
     if not repo:
         return None            # unconfigured host: caller falls back / reports
+    pin = readers.pin_key(reader)
+    flags = reader_flags(conn, pin, run_remote)
+    if pin is not None:
+        flags += f" --reader {shlex.quote(pin)}"
     # VISLANG_NO_BINDING=1: the remote returns the generic listing + the HDF5
     # schema tree; the binding decision is made LOCALLY, keyed by the structure-
     # only signature (filesystem-independent), so a locally-frozen binding serves
     # the remote file too.
-    cmd = (f"VISLANG_NO_BINDING=1 {py} {repo}/vislang_exec.py --inspect "
+    cmd = (f"VISLANG_NO_BINDING=1 {py} {repo}/vislang_exec.py{flags} --inspect "
            f"{shlex.quote(remote_path)}")
     _, out, _ = run_remote(conn, cmd)
     return _parse_meta(out)
 
 
-def _inspect_remote(uri, positions=None, allow_fetch=True):
+def _inspect_remote(uri, positions=None, allow_fetch=True, reader=None):
     conn, remote_path = _remote_conn(uri)
     if conn is None:
         if not allow_fetch:
             raise SchemaUnavailable(
                 f"{uri}: no live session, so the schema can only be read by "
                 f"fetching the file — refused here (nothing may be moved).")
-        return _inspect_via_fetch(uri, positions)
-    meta = _run_remote_inspect(conn, remote_path)
+        return _inspect_via_fetch(uri, positions, reader)
+    meta = _run_remote_inspect(conn, remote_path, reader)
     if meta and str(meta.get("error", "")).startswith("FileNotFoundError"):
         # Not a schema problem: no copy would help, so say so plainly.
         raise FileNotFoundError(f"{remote_path}: no such file on {conn.host}")
@@ -196,7 +218,7 @@ def _inspect_remote(uri, positions=None, allow_fetch=True):
         # adapter without a model). Fetch the whole file so the LOCAL inspect can
         # bind/enrich or raise NeedsAdapterError against a real local copy.
         if allow_fetch:
-            return _inspect_via_fetch(uri, positions)
+            return _inspect_via_fetch(uri, positions, reader)
         why = ("the format is unrecognized remotely (an adapter must be "
                "written against a local copy)"
                if (meta or {}).get("needs_adapter")
@@ -228,10 +250,10 @@ def schema_unavailable_text(e):
               "allow_fetch=True only if the user approves that copy.")
 
 
-def _inspect_via_fetch(uri, positions):
+def _inspect_via_fetch(uri, positions, reader=None):
     """Fallback: pull the whole file (planner._fetch_remote) and inspect locally."""
     from vislang.interpreter.planner import _fetch_remote
-    return inspect_file(_fetch_remote(uri), positions=positions)
+    return inspect_file(_fetch_remote(uri), positions=positions, reader=reader)
 
 
 def _build_remote_info(uri, meta, positions):
@@ -423,7 +445,7 @@ def _series_lines(labels, where):
             f"           or: timesteps(source({where!r}), [labels])     # exactly these")
 
 
-def folder_listing(dirpath):
+def folder_listing(dirpath, reader=None):
     """Plain, deterministic summary of a timestep folder for authoring: the
     timestep count/labels and the shared schema read from the first file. No
     judgment, no handshake — a folder is simply a timeseries."""
@@ -438,10 +460,10 @@ def folder_listing(dirpath):
         + _series_lines(labels, dirpath) + "\n\n"
         f"  shared schema (from timestep {labels[0]}, {os.path.basename(first)}):"
     )
-    return head + "\n" + _first_schema_lines(lambda: inspect_file(first))
+    return head + "\n" + _first_schema_lines(lambda: inspect_file(first, reader=reader))
 
 
-def remote_folder_listing(uri, allow_fetch=False):
+def remote_folder_listing(uri, allow_fetch=False, reader=None):
     """Remote analog of folder_listing: the timestep count/labels + the shared
     schema read from the first timestep, both over ssh (metadata only — no bulk
     data crosses the wire). Backs the MCP `inspect` tool for a remote folder."""
@@ -461,7 +483,7 @@ def remote_folder_listing(uri, allow_fetch=False):
         f"  shared schema (from timestep {labels[0]}):"
     )
     return head + "\n" + _first_schema_lines(
-        lambda: inspect_source(first_uri, allow_fetch=allow_fetch))
+        lambda: inspect_source(first_uri, allow_fetch=allow_fetch, reader=reader))
 
 
 def _first_schema_lines(inspect_first):

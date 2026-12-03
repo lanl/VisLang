@@ -303,7 +303,7 @@ def _remote_tmp(host=None):
 
 
 def _executor_cmd(rout, plan_path=None, jobid=None, folder=False,
-                  manifest_path=None, host=None, dedupe_geometry=False):
+                  manifest_path=None, host=None, dedupe_geometry=False, reader_flags=""):
     """The remote command that runs vislang_exec -> rout.
 
     Direct `python vislang_exec.py` (no container): the deps are assumed present
@@ -319,7 +319,10 @@ def _executor_cmd(rout, plan_path=None, jobid=None, folder=False,
     the LOCAL side is running generic (VISLANG_NO_BINDING), the remote must too,
     or the two disagree on variable names — so forward that flag. Under srun the
     `VAR=val cmd` shell prefix would be read as srun's executable, so the flag is
-    forwarded via `--export` instead."""
+    forwarded via `--export` instead.
+
+    `reader_flags` names the caller's trusted readers, already copied to the
+    host (remote/ship.py)."""
     from vislang.remote.hosts import remote_python, remote_repo
     py = remote_python(host)
     repo = remote_repo(host)
@@ -330,6 +333,7 @@ def _executor_cmd(rout, plan_path=None, jobid=None, folder=False,
             f"`sieve connect <host>` reports what is missing.")
     flag = "--outdir" if folder else "--out"
     man = f" --manifest {manifest_path}" if manifest_path else ""   # catalog delta
+    man += reader_flags
     if man and dedupe_geometry:
         man += " --dedupe-geometry"      # a fixed grid's positions cross once
     # The run's sampling seed travels too, so a random subsample drawn next to
@@ -478,12 +482,27 @@ def _split_middle(middle):
     return prefix, compresses
 
 
-def _rebuild_prefix(remote_path, positions, prefix, project):
+def _pin(src):
+    """The key of the reader `src` names (formats/readers.pin_key), or None.
+    A remote plan names its reader by key: a path means nothing over there."""
+    from vislang.formats import readers
+    return readers.pin_key(src.reader)
+
+
+def _head(node):
+    """The source at the head of a chain."""
+    while getattr(node, "upstream", None) is not None:
+        node = node.upstream
+    return node
+
+
+def _rebuild_prefix(remote_path, positions, prefix, project, reader=None):
     """The remote chain: source(remote-local path) -> narrowing forms, with the
     projection replaced by `project` (the catalog's missing-variables list).
     Non-fields forms keep their written order; fields floats to the front (it
     is an absolute cut — commutes with everything)."""
-    node = SourceNode(uri=remote_path, positions=tuple(positions) if positions else None)
+    node = SourceNode(uri=remote_path, positions=tuple(positions) if positions else None,
+                      reader=reader)
     if project is not None:
         node = FieldsNode(upstream=node, keep=tuple(project))
     for n in prefix:
@@ -569,7 +588,7 @@ def _keep_attributes(schema, known):
     return out
 
 
-def _prime_schema(conn, remote_path, catalog, sid, steps):
+def _prime_schema(conn, remote_path, catalog, sid, steps, reader=None):
     """Fetch the schema from the LOGIN NODE (metadata only, no allocation, no
     bulk read) and store it, so the very first run of a file can size its own
     transfer. Without this the cost gate is fed by the catalog, which is only
@@ -578,7 +597,7 @@ def _prime_schema(conn, remote_path, catalog, sid, steps):
     any failure is non-fatal — the caller proceeds as before."""
     try:
         from vislang.formats.inspect import _run_remote_inspect
-        meta = _run_remote_inspect(conn, remote_path)
+        meta = _run_remote_inspect(conn, remote_path, reader)
         if not meta or not meta.get("ok") or meta.get("needs_adapter"):
             return None
         schema = meta.get("schema")
@@ -776,7 +795,7 @@ def _probe(src, steps):
             raise RemoteUnavailable(f"cannot stat {remote_path} on {host}")
         size, mtime = st
         header = remote_header_hash(conn, remote_path) or ""
-        sid = make_source_id(norm, size, mtime, header)
+        sid = make_source_id(norm, size, mtime, header, reader=_pin(src))
     # The same three facts the catalog keys on, recorded as the input's
     # fingerprint so an output can say exactly which bytes it came from.
     provenance.note_source(site="remote",
@@ -838,7 +857,7 @@ def remote_reduce_tags(src, middle, approval=None):
     timing.note(schema_cached=schema is not None)
     if schema is None:
         with timing.phase("login_node_inspect"):
-            schema = _prime_schema(conn, remote_path, catalog, sid, steps)
+            schema = _prime_schema(conn, remote_path, catalog, sid, steps, src.reader)
     # The boxes in the file's own coordinates before they are keyed (see
     # remote_reduce).
     prefix = _resolve_on_host(src, prefix, schema, steps)
@@ -905,7 +924,8 @@ def remote_reduce_tags(src, middle, approval=None):
         steps.append(f"remote file {host}:{remote_path}: one job cuts "
                      f"{len(need)} named box(es) ({', '.join(need)})")
         meta, bundle, _ = _run_delta_job(
-            conn, _rebuild_delta_source(remote_path, src.positions, narrow_prefix),
+            conn, _rebuild_delta_source(remote_path, src.positions, narrow_prefix,
+                                        _pin(src)),
             manifest, steps, what=f"{len(need)} named box(es)", n_timesteps=1)
         schema = _keep_attributes(meta.get("schema"), schema)
         catalog.store_schema(sid, _catalog_schema(schema))
@@ -1078,7 +1098,7 @@ def folder_cache_share(src, middle, files):
         return None
     from vislang.runtime.paths import cache_root
     catalog = ExtentCatalog(cache_root())
-    sids = {row[0]: make_source_id(*row[1:4]) for row in files}
+    sids = {row[0]: make_source_id(*row[1:4], reader=_pin(src)) for row in files}
     schema = catalog.schema(sids[files[0][0]]) or catalog.stale_schema(sids[files[0][0]])
     if schema is None:
         return {"want": None, "missing": None, "derived": None,
@@ -1121,7 +1141,7 @@ def remote_reduce(src, middle, approval=None):
         # anything ships. Feeds both the cost gate (below) and `want` — without
         # it an unprojected spec can't be diffed against the catalog either.
         with timing.phase("login_node_inspect"):
-            schema = _prime_schema(conn, remote_path, catalog, sid, steps)
+            schema = _prime_schema(conn, remote_path, catalog, sid, steps, src.reader)
     # Regions in the file's own coordinates, decided BEFORE the key: the key
     # (and the shipped plan) must say which cells a world box means.
     prefix = _resolve_on_host(src, prefix, schema, steps)
@@ -1236,7 +1256,10 @@ def remote_reduce(src, middle, approval=None):
 def _run_remote_prefix(conn, remote_path, src, prefix, missing, steps):
     """Serialize the (missing-variables) prefix, run vislang_exec on the remote,
     pull the reduced npz, and return (meta, {var: array})."""
-    terminal = _rebuild_prefix(remote_path, src.positions, prefix, missing)
+    pin = _pin(src)
+    terminal = _rebuild_prefix(remote_path, src.positions, prefix, missing, pin)
+    from vislang.remote.ship import reader_flags
+    flags = reader_flags(conn, pin, run_remote)
     plan = to_plan_json(terminal)
 
     tag = os.urandom(4).hex()
@@ -1261,7 +1284,7 @@ def _run_remote_prefix(conn, remote_path, src, prefix, missing, steps):
     # reduce is compute next to the data, and only the pull touches the link.
     timing.note(plan_bytes=len(plan), srun=bool(jobid))
     if jobid is None:
-        cmd = _executor_cmd(rout, host=conn.host)                       # plan piped via stdin
+        cmd = _executor_cmd(rout, host=conn.host, reader_flags=flags)   # plan piped via stdin
         with timing.phase("remote_exec", srun=False) as rx:
             rc, out, err = run_remote(conn, cmd, stdin_bytes=plan.encode())
         rplan = None
@@ -1276,7 +1299,8 @@ def _run_remote_prefix(conn, remote_path, src, prefix, missing, steps):
                                      stdin_bytes=plan.encode())
         if stc != 0:
             raise RuntimeError(f"staging plan to {rplan} failed: {ste.strip()[-300:]}")
-        cmd = _executor_cmd(rout, plan_path=rplan, jobid=jobid, host=conn.host)
+        cmd = _executor_cmd(rout, plan_path=rplan, jobid=jobid, host=conn.host,
+                            reader_flags=flags)
         with timing.phase("remote_exec", srun=True, jobid=jobid) as rx:
             rc, out, err = run_remote(conn, cmd)
 
@@ -1601,7 +1625,7 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
         timing.note(tags=len(tags), boxes=len(units))
 
     catalog = ExtentCatalog(cache_root())
-    per = {label: {"uri": uri, "sid": make_source_id(uri, size, mtime)}
+    per = {label: {"uri": uri, "sid": make_source_id(uri, size, mtime, reader=_pin(src))}
            for label, uri, size, mtime in files}       # label -> {uri, sid}
 
     # --- timestep 0's schema stands for the series ----------------------------
@@ -1616,7 +1640,8 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
     if schema0 is None and (project is None or known is None):
         _, _, ts0_path = _parse_remote(_normalize_remote(per[label0]["uri"]))
         with timing.phase("login_node_inspect"):
-            schema0 = _prime_schema(conn, ts0_path, catalog, per[label0]["sid"], steps)
+            schema0 = _prime_schema(conn, ts0_path, catalog, per[label0]["sid"], steps,
+                                    src.reader)
         known = schema0 or known
     if project is None:
         if not (schema0 or {}).get("variables"):
@@ -1697,7 +1722,8 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
     if schema0 is None and missing:
         _, _, ts0_path = _parse_remote(_normalize_remote(per[label0]["uri"]))
         with timing.phase("login_node_inspect"):
-            schema0 = _prime_schema(conn, ts0_path, catalog, per[label0]["sid"], steps)
+            schema0 = _prime_schema(conn, ts0_path, catalog, per[label0]["sid"], steps,
+                                    src.reader)
     with timing.phase("static_check"):
         firsts = {}
         for label, t in units:
@@ -1736,7 +1762,8 @@ def remote_folder_reduce(src, middle, ts_nodes, out_local_dir, approval=None):
     if missing:
         steps.append(f"remote folder {host}:{remote_dir} (catalog delta)")
         meta, bundle, jobid = _run_delta_job(
-            conn, _rebuild_delta_source(remote_dir, src.positions, narrow_prefix),
+            conn, _rebuild_delta_source(remote_dir, src.positions, narrow_prefix,
+                                        _pin(src)),
             manifest, steps, what=f"delta {union_missing}", n_timesteps=len(fetch_labels))
         schema = _keep_attributes(meta.get("schema"), schema0)
         # Settle any region the missing schema left undecided (see remote_reduce).
@@ -1852,6 +1879,8 @@ def _run_delta_job(conn, terminal, manifest, steps, what, n_timesteps):
     import shutil
     from vislang.runtime.paths import cache_root
     plan = to_plan_json(terminal)
+    from vislang.remote.ship import reader_flags
+    flags = reader_flags(conn, _head(terminal).reader, run_remote)
     nonce = os.urandom(4).hex()
     base = _remote_tmp(conn.host)
     routdir = f"{base}/vislang_reduce_{nonce}"
@@ -1882,12 +1911,14 @@ def _run_delta_job(conn, terminal, manifest, steps, what, n_timesteps):
                       n_timesteps=n_timesteps) as rx:
         if jobid is None:
             cmd = _executor_cmd(routdir, folder=True, manifest_path=rmanifest,
-                                host=conn.host, dedupe_geometry=True)
+                                host=conn.host, dedupe_geometry=True,
+                                reader_flags=flags)
             rc, out, err = run_remote(conn, cmd, stdin_bytes=plan.encode())
         else:
             cmd = _executor_cmd(routdir, plan_path=rplan, jobid=jobid,
                                 folder=True, manifest_path=rmanifest,
-                                host=conn.host, dedupe_geometry=True)
+                                host=conn.host, dedupe_geometry=True,
+                                reader_flags=flags)
             rc, out, err = run_remote(conn, cmd)
 
     meta = _parse_meta(out)
@@ -1922,12 +1953,13 @@ def _run_delta_job(conn, terminal, manifest, steps, what, n_timesteps):
     return meta, bundle, jobid
 
 
-def _rebuild_delta_source(remote_dir, positions, narrow_prefix):
+def _rebuild_delta_source(remote_dir, positions, narrow_prefix, reader=None):
     """source(remote-local DIR) -> region/subsample/coarsen/threshold (NO fields, NO
     timesteps): the shared narrowing the delta manifest re-roots onto each listed
     timestep file (per-file projection comes from the manifest)."""
     node = SourceNode(uri=remote_dir,
-                      positions=tuple(positions) if positions else None)
+                      positions=tuple(positions) if positions else None,
+                      reader=reader)
     for nn in narrow_prefix:
         if nn.kind == "region":
             node = dataclasses.replace(nn, upstream=node)

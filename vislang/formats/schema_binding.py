@@ -27,7 +27,7 @@ import json
 import hashlib
 
 from vislang.formats.source_info import SourceInfo
-from vislang.formats.llm_adapter import strip_fences
+from vislang.formats.reader_check import strip_fences
 from vislang.formats.schema import Schema, Variable
 from vislang.runtime.paths import bindings_dir
 

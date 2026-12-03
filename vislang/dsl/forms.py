@@ -58,13 +58,18 @@ def _parse_predicate(expr):
 
 
 # ---------------------------------------------------------------------------
-def source(uri, positions=None):
+def source(uri, reader=None, positions=None):
     """The dataset at the head of a chain. `uri` is one concrete file (globs are
     rejected), a remote source (ssh://host/path or user@host:/path), or a FOLDER
     of files — a folder is treated as a TIMESTEP SERIES: one file per timestep,
     named `…#N` where N is the timestep number. The interpreter maps the rest of
     the chain over the timesteps; select them with timesteps(node, start, stop)
-    or timesteps(node, [labels])."""
+    or timesteps(node, [labels]).
+
+    `reader` names the reader to use instead of the one Sieve would pick: a
+    reader's name ("HDF5", or one in the ledger), its key ("sha256:…"), or the
+    path of a reader file. It runs only if it is trusted (formats/readers.py);
+    over a folder it reads every timestep."""
     if not isinstance(uri, str) or not uri:
         raise TypeError(f"source() needs a path/URI string, got {uri!r}")
     if any(c in uri for c in "*?["):
@@ -74,7 +79,9 @@ def source(uri, positions=None):
         positions = tuple(positions)
         if len(positions) != 3 or not all(isinstance(p, str) for p in positions):
             raise ValueError(f"positions must be 3 variable names, got {positions!r}")
-    return SourceNode(uri=uri, positions=positions)
+    if reader is not None and (not isinstance(reader, str) or not reader.strip()):
+        raise TypeError(f"source() reader must be a name or a path, got {reader!r}")
+    return SourceNode(uri=uri, positions=positions, reader=reader)
 
 
 def fields(node, keep):

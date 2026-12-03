@@ -25,11 +25,15 @@ principle:
 
 ## The trust ladder for readers
 
-1. **Installed readers** (yt, VTK, HDF5, FITS, GenericIO, npz) are tried first,
-   in that order.
-2. **Saved generated readers**: readers you or another session wrote, which
-   passed `submit_adapter` and were kept.
-3. **Nothing matched:** `inspect` returns `NEEDS_ADAPTER` and you write one.
+1. **The scientist's own readers**, which they trusted with `sieve adapter add`.
+2. **Installed readers** (yt, VTK, HDF5, FITS, GenericIO, npz), in that order.
+3. **Generated readers**: readers you or another session wrote, which passed
+   `submit_adapter`.
+4. **Nothing matched:** `inspect` returns `NEEDS_ADAPTER` and you write one.
+
+A reader outside Sieve runs only while its file's hash is trusted, so writing a
+file and naming it in a spec (`source(path, "reader.py")`) does not make it
+run; only `submit_adapter`'s check, or the scientist, trusts one.
 
 Headerless raw bytes are refused unless a declared convention can be checked,
 such as shape and dtype in the filename, checked against the file size.

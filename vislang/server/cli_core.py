@@ -19,6 +19,7 @@ from vislang.formats.inspect import (inspect_source, is_remote, remote_schema_tr
                                      SchemaUnavailable, schema_unavailable_text)
 from vislang.interpreter.estimate import estimate_render_cost as _estimate_render_cost, format_estimate
 from vislang.formats.adapters import NeedsAdapterError
+from vislang.formats.readers import UntrustedReader
 
 from vislang.dsl import form_namespace, reset_sinks, collected_sinks, leaf_nodes
 from vislang.interpreter.approval import Approval
@@ -34,16 +35,17 @@ def _adapter_handshake(err):
     (the model reading this) are the generator; `submit_adapter` is the verifier."""
     return (
         "NEEDS_ADAPTER\n"
-        f"No installed reader recognizes {err.filepath!r}. Write a reader adapter "
-        "for this format and submit it:\n"
+        f"No installed reader recognizes {err.filepath!r}. Write a reader for this "
+        "format and submit it:\n"
         "  1. Read the guide: instructions/writing-adapters.md.\n"
-        "  2. Write a self-contained Python module defining FILETYPE, EXTENSIONS,\n"
-        "     inspect(filepath), and read_array(filepath, location) — use an\n"
-        "     installed reader library, never hand-parse bytes.\n"
-        "  3. Call submit_adapter(filepath, module_code). It runs the module\n"
-        "     against THIS real file; on success it is frozen + registered so\n"
-        "     future files of this format skip the model, and on failure it\n"
-        "     returns the violation so you can fix and resubmit.\n\n"
+        "  2. Write one Python module defining one FormatAdapter subclass: a\n"
+        "     `name`, can_handle(path), inspect(path) -> Schema, and\n"
+        "     read(path, location) — use an installed reader library, never\n"
+        "     hand-parse bytes.\n"
+        "  3. Call submit_adapter(filepath, module_code). It checks the reader\n"
+        "     against THIS real file; on success its hash is trusted, so later\n"
+        "     files of this format are read without you, and on failure it\n"
+        "     returns the step that failed so you can fix and resubmit.\n\n"
         "--- File evidence ---\n"
         f"{err.evidence or '(evidence unavailable — is the path readable?)'}"
     )
@@ -122,10 +124,11 @@ def _session_handshake(uri):
     )
 
 
-def do_inspect(filepath, positions=None, allow_fetch=False):
+def do_inspect(filepath, positions=None, allow_fetch=False, reader=None):
     """Read a source's schema (metadata only). `positions` is an optional
-    "x,y,z" string naming the spatial-coordinate variables. A FOLDER is a
-    timeseries — return its listing instead of reading it as one file.
+    "x,y,z" string naming the spatial-coordinate variables; `reader` names the
+    reader to use, as source(uri, reader=...) does. A FOLDER is a timeseries —
+    return its listing instead of reading it as one file.
 
     Inspect never moves bulk data on its own: a remote schema that only a
     whole-file copy could read (no reducer on the host, or a format it does not
@@ -146,17 +149,21 @@ def do_inspect(filepath, positions=None, allow_fetch=False):
     if is_remote(filepath):
         from vislang.formats.inspect import remote_is_dir, remote_folder_listing
         if remote_is_dir(filepath):
-            return remote_folder_listing(filepath, allow_fetch=allow_fetch)
+            return remote_folder_listing(filepath, allow_fetch=allow_fetch,
+                                         reader=reader)
     elif os.path.isdir(filepath):
         from vislang.formats.inspect import folder_listing
-        return folder_listing(filepath)
+        return folder_listing(filepath, reader=reader)
     try:
         pos = tuple(p.strip() for p in positions.split(",")) if positions else None
-        info = inspect_source(filepath, positions=pos, allow_fetch=allow_fetch)
+        info = inspect_source(filepath, positions=pos, allow_fetch=allow_fetch,
+                              reader=reader)
     except SchemaUnavailable as e:
         return schema_unavailable_text(e)
     except NeedsAdapterError as e:
         return _adapter_handshake(e)
+    except UntrustedReader as e:
+        return f"UNTRUSTED READER: {e}"
     except Exception as e:
         return f"ERROR inspecting {filepath}: {type(e).__name__}: {e}"
     return str(info) + _binding_offer(filepath, info)
@@ -481,33 +488,41 @@ def do_estimate_render_cost(filepath):
         return f"ERROR estimating {filepath}: {type(e).__name__}: {e}"
 
 
+def _steps_text(steps):
+    return "\n".join(f"  {'ok  ' if good else 'FAIL'} {msg}" for good, msg in steps)
+
+
 def do_submit_adapter(filepath, module_code):
-    """Verify a reader adapter module against the real file; freeze + register on
-    success. `module_code` is the module source as a string (the CLI reads it from
-    a file). Returns the acceptance report or the rejection + traceback."""
-    from vislang.formats.llm_adapter import conform_and_freeze
+    """Check a reader the model wrote against the real file; trust its hash on
+    success. `module_code` is the module source as a string (the CLI reads it
+    from a file). Returns the acceptance report or the rejection."""
+    from vislang.formats import readers
     buf = io.StringIO()
     try:
         with redirect_stdout(buf), redirect_stderr(buf):
-            report = conform_and_freeze(filepath, module_code)
+            entry, replaced, steps = readers.submit(filepath, module_code)
+    except readers.ReaderRejected as e:
+        return (f"ADAPTER REJECTED — it failed the check against the real file.\n"
+                f"{_steps_text(e.steps)}\n\nFix the module and submit it again.")
     except Exception as e:
         tb = traceback.format_exc(limit=6).rstrip()
-        return (f"ADAPTER REJECTED — failed conformance against the real file.\n"
-                f"{type(e).__name__}: {e}\n\n"
-                f"Fix the module and submit it again.\n\n"
-                f"--- traceback ---\n{tb}")
-    body = "\n".join(f"  {k}: {v}" for k, v in report.items())
-    return (f"ADAPTER ACCEPTED — validated, frozen, and registered.\n{body}\n\n"
-            f"Re-run inspect({filepath!r}) to author against it.")
+        return (f"ADAPTER REJECTED — {type(e).__name__}: {e}\n\n"
+                f"Fix the module and submit it again.\n\n--- traceback ---\n{tb}")
+    was = f" (replaces the earlier {replaced.key[:19]}…)" if replaced else ""
+    return (f"ADAPTER ACCEPTED — {entry.name!r} is trusted as {entry.key}{was}.\n"
+            f"{_steps_text(steps)}\n\n"
+            f"It is asked after Sieve's own readers; a spec can also name it with "
+            f"source(uri, reader={entry.name!r}). Re-run inspect({filepath!r}) to "
+            f"author against it.")
 
 
-# --- user adapters (`sieve adapter …`) ---------------------------------------
+# --- readers the user trusts (`sieve adapter …`) -----------------------------
 
 def do_adapter_new(name, base="basic", folder="."):
-    """Write a starter adapter from a template."""
-    from vislang.formats import user_adapters
+    """Write a starter reader from a template."""
+    from vislang.formats import readers
     try:
-        path = user_adapters.new(name, base=base, folder=folder)
+        path = readers.new(name, base=base, folder=folder)
     except ValueError as e:
         return f"ERROR: {e}"
     return (f"Wrote {path}. Fill in the parts marked FILL IN, then:\n"
@@ -515,53 +530,63 @@ def do_adapter_new(name, base="basic", folder="."):
 
 
 def do_adapter_add(path):
-    """Install an adapter file into the user adapters folder."""
-    from vislang.formats import user_adapters
+    """Trust a reader file: the user vouches for it."""
+    from vislang.formats import readers
     try:
-        target, classes = user_adapters.add(path)
-    except ValueError as e:
+        entry, replaced, _ = readers.add(path)
+    except Exception as e:
         return f"ADAPTER NOT ADDED — {os.path.basename(path)}: {e}"
-    names = ", ".join(repr(c.name) for c in classes)
-    return (f"Added {names} -> {target}\n"
+    was = (f"\nIt replaces the {replaced.name!r} reader trusted before "
+           f"({replaced.key[:19]}…).") if replaced else ""
+    return (f"Added {entry.name!r} as {entry.key}{was}\n"
             f"It is asked before Sieve's own readers and takes a file when its "
-            f"can_handle says so. Check it with: sieve adapter test <file>")
+            f"can_handle says so; a spec can also name it with "
+            f"source(uri, reader={entry.name!r}). Editing the file changes its "
+            f"hash: add it again to trust the change. Check it with: "
+            f"sieve adapter test <file>")
 
 
 def do_adapter_remove(name):
-    from vislang.formats import user_adapters
+    from vislang.formats import readers
     try:
-        return f"Removed {user_adapters.remove(name)}"
-    except ValueError as e:
-        return f"ERROR: {e}"
+        e = readers.remove(name)
+    except ValueError as err:
+        return f"ERROR: {err}"
+    return f"Removed {e.name!r} ({e.key[:19]}…) from the ledger"
 
 
 def do_adapter_list():
-    """User adapters in the order they are asked, then any that were skipped."""
-    from vislang.formats import user_adapters
-    from vislang.runtime.paths import user_adapters_dir
-    classes, errors = user_adapters.installed(), user_adapters.load_errors()
-    lines = [f"Your adapters ({user_adapters_dir()}), asked in this order before "
-             f"Sieve's own readers:"]
-    if not classes:
-        lines.append("  (none)  — start one with: sieve adapter new <name>")
-    for i, cls in enumerate(classes, 1):
-        lines.append(f"  {i}. {cls.name:<20} {os.path.basename(cls._sieve_source)}")
-    for path, why in errors:
-        lines.append(f"  skipped {os.path.basename(path)}: {why}")
+    """Trusted readers in the order they are asked, then any that would not load."""
+    from vislang.formats import readers
+    from vislang.runtime.paths import readers_dir
+    rows, errors = readers.entries(), readers.load_errors()
+    lines = [f"Trusted readers ({readers_dir()}), in the order they are asked:"]
+    users = [e for e in rows if e.origin == "user"]
+    models = [e for e in rows if e.origin == "model"]
+
+    def show(e, i):
+        return f"  {i}. {e.name:<20} {e.key[:19]}…  {e.added}  {e.note}"
+
+    lines += [show(e, i) for i, e in enumerate(users, 1)] or [
+        "  (none of yours)  — start one with: sieve adapter new <name>"]
+    lines.append("  -- Sieve's own readers --")
+    lines += [show(e, i) for i, e in enumerate(models, len(users) + 1)]
+    for e, why in errors:
+        lines.append(f"  not loaded {e.name!r}: {why}")
     return "\n".join(lines)
 
 
 def do_adapter_which(filepath):
     """Which reader takes a file, and who else would."""
-    from vislang.formats import user_adapters
+    from vislang.formats import readers
     if not os.path.isfile(filepath):
         return f"ERROR: no such file: {filepath}"
-    rows = user_adapters.which(filepath)
+    rows = readers.which(filepath)
     winner = next((i for i, r in enumerate(rows) if r[2] == "claims"), None)
     lines = [f"Readers for {filepath}, in the order Sieve asks:"]
     for i, (name, origin, answer) in enumerate(rows):
         mark = "->" if i == winner else "  "
-        if answer == "no" and origin != "yours":
+        if answer == "no" and origin == "built-in":
             continue                      # Sieve's readers that pass: noise
         lines.append(f"{mark} {name:<20} {origin:<14} {answer}")
     if winner is None:
@@ -569,19 +594,25 @@ def do_adapter_which(filepath):
     return "\n".join(lines)
 
 
-def do_adapter_test(filepath):
-    """Inspect a file with the reader Sieve would use and check a small read."""
-    from vislang.formats import user_adapters
+def do_adapter_test(filepath, reader=None):
+    """Run the check on a file with the reader Sieve would use, or the one
+    `reader` names: the same check submit_adapter requires."""
+    from vislang.formats import readers
+    from vislang.formats.adapters import get_adapter
+    from vislang.formats.reader_check import check
     if not os.path.isfile(filepath):
         return f"ERROR: no such file: {filepath}"
     try:
-        name, origin, steps = user_adapters.test(filepath)
+        adapter = readers.resolve(reader)() if reader else get_adapter(filepath)
     except NeedsAdapterError:
         return f"ADAPTER TEST FAILED — no reader claims {filepath}."
+    except ValueError as e:
+        return f"ADAPTER TEST FAILED — {e}"
+    steps = check(adapter, filepath, claim=False)
     ok = all(good for good, _ in steps)
     head = "ADAPTER TEST PASSED" if ok else "ADAPTER TEST FAILED"
-    body = "\n".join(f"  {'ok  ' if good else 'FAIL'} {msg}" for good, msg in steps)
-    return f"{head} — {name!r} ({origin}) on {filepath}\n{body}"
+    return (f"{head} — {adapter.name!r} ({readers.origin_of(adapter)}) on "
+            f"{filepath}\n{_steps_text(steps)}")
 
 
 def do_submit_binding(filepath, binding_json):

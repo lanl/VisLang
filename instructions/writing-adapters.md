@@ -1,84 +1,165 @@
-# Writing a format adapter (the `NEEDS_ADAPTER` handshake)
+# Writing a reader
 
-`inspect` returned `NEEDS_ADAPTER`: no installed reader recognizes this file, so
-**you** write a small reader module and submit it. There is no separate model —
-you are the generator; `submit_adapter` is the deterministic verifier. Trust
-comes from the conformance run against the real file, never from your say-so.
+There are two ways to add a format Sieve does not read: write the reader
+yourself, or let an AI agent write one when `inspect` returns `NEEDS_ADAPTER`.
+Either way the result is the same thing: one Python file defining one
+`FormatAdapter` subclass, the contract Sieve's own readers implement. The two
+routes differ only in who vouches for the file.
 
-If the scientist would rather write the reader themselves, point them to
-`sieve adapter new <name>`, which gives them a template to fill in.
-
-## What to do
-
-1. Read the **file evidence** in the handshake (extension, size, hex head/tail).
-   Identify the format.
-2. Pick the appropriate **already-installed** Python reader library for it
-   (e.g. `numpy`, `netCDF4`, `pyarrow`, `h5py`, `scipy.io`, `astropy.io.fits`,
-   `zarr`, `asdf`, `pygio`). **Never hand-parse raw bytes** — wire up the library.
-3. Write a self-contained module with **exactly** this contract.
-4. Call `submit_adapter(filepath, module_code)`.
-
-## The contract — two functions, nothing else
+## What a reader is
 
 ```python
-FILETYPE = "<short format name>"        # e.g. "NetCDF"
-EXTENSIONS = ["<.ext>", ...]            # extensions this format uses
+import numpy as np
+from vislang.formats.adapters import FormatAdapter
+from vislang.formats.schema import Schema, Variable
 
-def inspect(filepath):
-    """Metadata only — no bulk read where the library can avoid it."""
-    return {
-        "filetype": FILETYPE,
-        "variables": [<field/column/dataset names>],   # non-empty, real data fields
-        "dimensions": {...},   # {"particles": N} or {"grid": (nx, ny, nz)}
-        "attributes": {...},   # JSON-friendly scalars/metadata (units, times, …)
-        # OPTIONAL — only when a variable's name differs from how the library
-        # addresses it (e.g. a column index or an HDU tuple):
-        # "variable_locations": {"<variable>": <location token>},
-    }
 
-def read_array(filepath, location):
-    """Return the ONE full numpy array for this variable/location.
-    NO slicing, NO subsetting — the framework owns all selection. `location`
-    is the variable name, or its variable_locations token if you supplied one."""
-    ...
+class MySimAdapter(FormatAdapter):
+    name = "MySim"            # what inspect, save and provenance call the format
+
+    @classmethod
+    def can_handle(cls, path):
+        """Is this file yours? Check something inside it (a magic number, a
+        group name, a header field), not the extension alone."""
+        with open(path, "rb") as f:
+            return f.read(4) == b"MSIM"
+
+    def inspect(self, path):
+        """Describe the file without reading its data."""
+        ...
+        return Schema(variables=(Variable("density"), Variable("temperature")),
+                      grid=(nx, ny, nz))          # or rows=n for a point set
+
+    def read(self, path, location):
+        """One variable as a full numpy array. `location` is the variable's
+        name, or the `location` you gave its Variable in inspect."""
+        ...
 ```
 
-**Do NOT** write `load()`, and do NOT subsample or select inside `read_array`.
-Variable resolution, region/subsample/threshold, and selection bookkeeping are
-universal framework code (`vislang/interpreter/load.py` + `narrowing.py`), shared by every
-adapter. Your `inspect` result becomes the reader's `Schema`: once it is
-filled, everything downstream is format-blind.
+- `read` returns the **whole** array; Sieve cuts it to the region and stride a
+  spec asks for. A reader whose library can read part of an array overrides
+  `read_part(path, location, request)` instead and sets
+  `supports_strided_read = True`, so the cut happens on disk.
+- A layout inside HDF5 can subclass `HDF5Adapter`: give each `Variable` its
+  dataset path as `location` and reading is inherited, with hyperslab reads.
+- `Schema` also takes `geometry=` (where the grid sits: `geometry.Uniform(origin,
+  spacing)`) and `attributes=` (scalars the file states: a box size, a time,
+  units). Give geometry only when the file states it.
+- A scalar stored in the file goes in `attributes`, not `variables`.
+- Import the reader library inside the methods, or at the top of the file; use
+  an installed library. Never hand-parse a byte layout.
 
-## Rules the verifier enforces
+## Writing one yourself
 
-- Import the reader library **inside** the functions; assume it is installed.
-- `variables` must be **non-empty** and contain the real data fields. A scalar
-  stored in the file (e.g. `box_size`) belongs in `attributes`, not `variables`.
-- Particle-like 1-D columns of equal length N → `dimensions = {"particles": N}`.
-  A 3-D array `(nx, ny, nz)` → `dimensions = {"grid": (nx, ny, nz)}`.
-- All metadata values must be JSON-serializable (`.item()` / `float()` numpy scalars).
-- **Read real metadata from the file; never invent values.** If required
-  metadata is genuinely missing, `raise ValueError(...)` with a clear message —
-  never fall back to a hardcoded guess.
-- `variable_locations`, if present, may only have keys that are in `variables`.
+```
+sieve adapter new mysim               # writes mysim.py from a template
+sieve adapter new mysim --base hdf5   # for a layout inside HDF5: reading is inherited
+sieve adapter add mysim.py            # trust it
+sieve adapter test /data/run1.h5      # inspect a file and check a small read
+```
 
-## What `submit_adapter` checks (the trust step)
+`add` puts the file's sha256 in Sieve's reader ledger and keeps a copy under
+that hash; the copy is what runs. Editing `mysim.py` afterwards changes
+nothing until you `add` it again, which trusts the new version in place of the
+old. Your reader runs with your own trust, as any code you install does.
 
-1. The module exec's and defines `inspect` + `read_array`.
-2. `inspect(filepath)` runs on the real file and its result validates structurally.
-3. `read_array(<first variable>)` returns a **non-empty, non-0-d** numpy array.
+Your readers are asked before Sieve's own, each taking a file only when its
+`can_handle` returns True. A check that accepts every HDF5 file replaces
+Sieve's HDF5 reader for all of them. If your reader claims a file and then
+fails on it, Sieve warns and reads the file with the next reader in line.
 
-On success it is frozen to `generated_adapters/<ext>.py` and registered — future
-files of this format skip the handshake entirely (Tier 0). On failure you get the
-violation + traceback: fix the module and call `submit_adapter` again.
+```
+sieve adapter list               # trusted readers, in the order they are asked
+sieve adapter which FILE         # which reader takes a file, and who else would
+sieve adapter test FILE [--reader NAME]
+sieve adapter remove mysim       # take it out of the ledger
+```
 
-## Worked examples
+## Naming the reader in a spec
 
-No frozen adapter ships with the repo today. Two formats once had one and are
-now built-in readers, which is where a format belongs once it is common: `.npz`
-(`NpzAdapter`, numpy itself is the trusted reader) and headerless
-`<name>_<nx>x<ny>x<nz>_<dtype>.raw` (`RawAdapter`: shape and type from the name,
-the byte count verified before anything is read — the sanctioned raw-bytes
-exception, a declared, checkable convention). The generated `raw.py` it replaced
-read the whole file into memory and took the last axis as the fastest; the
-Open SciVis convention is x fastest.
+A spec can say which reader to use instead of letting Sieve pick:
+
+```python
+source("/data/run1.h5", "MySim")                    # a trusted reader's name
+source("/data/run1.h5", "/home/me/readers/mysim.py")   # or its file
+source("/data/run1.h5", "hdf5")                     # or one of Sieve's own
+```
+
+A named reader is not asked whether it claims the file, so this is also how a
+file its `can_handle` would refuse gets read. Naming a file does not trust it:
+the file runs only if its hash is in the ledger. `inspect(path, reader=...)`
+takes the same argument, so the schema you write a spec against comes from the
+reader that will run it. Over a folder, the reader reads every timestep.
+
+## Letting an agent write one (`NEEDS_ADAPTER`)
+
+This section is written for the agent.
+
+`inspect` returned `NEEDS_ADAPTER`: no reader recognizes the file. You write a
+reader to the contract above, and `submit_adapter` checks it against the real
+file. Only a reader that passes is trusted; from then on it serves every file
+it claims, without your help.
+
+1. **Identify the format** from the evidence in the handshake: name, extension,
+   size, and a hex dump of the head and tail. Magic bytes and embedded strings
+   usually settle it.
+2. **Choose an installed library** that reads it, such as `netCDF4`, `h5py`,
+   `zarr`, `pyarrow`, `scipy.io`, `astropy.io.fits`, `asdf`, `pygio` or `numpy`.
+   If no library fits, stop and tell the scientist. Do not hand-parse bytes.
+3. **Tell the scientist** what you found and that you are writing a reader for
+   it, which will be kept for later files of this kind.
+4. **Write the module**: one `FormatAdapter` subclass, as above. Pick a `name`
+   no other reader has. Then call `submit_adapter(filepath, module_code)`.
+5. **If it is rejected**, read the step that failed, fix the module, and submit
+   again. Then repeat the original `inspect`.
+
+### What the check verifies, and what it cannot
+
+`submit_adapter` (and `sieve adapter test`, the same check) verifies that:
+
+1. the file defines one `FormatAdapter` subclass with a `name` that is not one
+   of Sieve's own, and fills in `can_handle`, `inspect` and `read`;
+2. it claims the file it was written for;
+3. `inspect` returns a `Schema` with variables and a `grid=` or `rows=`;
+4. a narrowed read of the first variable returns numbers in exactly the shape
+   asked for, matching the same cells cut from a wider read.
+
+It cannot tell whether your metadata is **true**. That part is up to you:
+
+- Read every value from the file. Never fill a gap with a plausible constant.
+  If something required is missing, `raise ValueError` with a clear message.
+- List the real data fields, not just the first one that happens to work.
+- Headerless raw data is accepted only under a declared convention that can be
+  checked, the way Sieve's `raw` reader takes the shape and type from the
+  filename (`name_302x302x302_uint8.raw`) and refuses a file whose size does
+  not match.
+
+### Keep readers inert
+
+A reader is ordinary Python that runs inside the Sieve server, and on a remote
+host next to the data, with full access to the machine. It is not sandboxed
+the way specs are. So a reader must only read:
+
+- no network access, subprocesses or file writes;
+- nothing outside the file it was given;
+- no state kept at import time beyond constants.
+
+### After it passes
+
+Its hash goes in the ledger as a model-written reader. Those are asked after
+Sieve's own readers, so a model-written reader never takes over a format Sieve
+already reads, though a spec can name it. Submitting a reader with the same
+name as an earlier model-written one replaces it; a name the scientist's own
+reader has is refused.
+
+## On a remote host
+
+A remote run reads with the same readers a local one would. The caller copies
+its trusted reader files to the host once, by hash, and the reducer there
+trusts exactly those and refuses a file whose bytes do not match its hash.
+Nothing needs installing on the remote side.
+
+## Writers are never generated
+
+A format read through your reader can be saved to any built-in format (HDF5,
+VTK, `.npz`, and so on), but not back into its own format.

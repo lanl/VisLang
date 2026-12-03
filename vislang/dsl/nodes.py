@@ -29,6 +29,10 @@ class Node:
 class SourceNode(Node):
     uri: str
     positions: tuple = None
+    # The reader the spec names (formats/readers.resolve: a name, a key, or a
+    # trusted reader file); None lets the ladder pick. A plan shipped to
+    # another machine carries it as a key, never a path.
+    reader: str = None
     kind = "source"
 
 

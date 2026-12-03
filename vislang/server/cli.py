@@ -12,9 +12,9 @@ shell scripts and CI.
     sieve execute spec.py [--confirm]             # run the reduction / transfer
     sieve api <op> --request F --result F         # JSON interface for front ends
     sieve render-cost heptane_302x302x302.raw     # per-file render payload estimate
-    sieve submit-adapter FILE adapter.py          # verify+freeze a model-written reader
+    sieve submit-adapter FILE adapter.py          # check + trust a model-written reader
     sieve submit-binding FILE binding.json        # verify+freeze an HDF5 binding
-    sieve adapter new|add|list|which|test|remove  # readers you write yourself
+    sieve adapter new|add|list|which|test|remove  # readers you write and trust yourself
 """
 import argparse
 import sys
@@ -30,7 +30,7 @@ from vislang.server.cli_core import (do_inspect, do_estimate, do_execute,
 # signal a shell needs. `NEEDS CONFIRM`/`NEEDS ALLOCATION`/`NEEDS SESSION` are
 # holds, not success.
 _BAD_PREFIXES = ("ERROR", "NEEDS_ADAPTER", "NEEDS_SESSION", "ADAPTER REJECTED",
-                 "ADAPTER NOT ADDED", "ADAPTER TEST FAILED",
+                 "ADAPTER NOT ADDED", "ADAPTER TEST FAILED", "UNTRUSTED READER",
                  "BINDING REJECTED", "BINDING error", "UNREACHABLE",
                  "NOT CONNECTED", "SCHEMA UNAVAILABLE")
 _BAD_STATUSES = ("Status: FAILED", "Status: BUILD FAILED",
@@ -72,6 +72,8 @@ def build_parser():
     pi.add_argument("--positions", help='"x,y,z" names of the coordinate variables')
     pi.add_argument("--allow-fetch", action="store_true",
                     help="copy the whole file when only that can read its schema")
+    pi.add_argument("--reader", help="the reader to use: a name, a key, or a trusted "
+                                     "reader file (as source(uri, reader=...))")
 
     pe = sub.add_parser("estimate", help="static-check a spec + estimate cost; "
                                          "materializes nothing")
@@ -91,7 +93,7 @@ def build_parser():
     pr = sub.add_parser("render-cost", help="per-file render payload + read cost")
     pr.add_argument("filepath")
 
-    pa = sub.add_parser("submit-adapter", help="verify+freeze a reader the model wrote "
+    pa = sub.add_parser("submit-adapter", help="check + trust a reader the model wrote "
                                              "(the NEEDS_ADAPTER handshake)")
     pa.add_argument("filepath", help="the real file the adapter must read")
     pa.add_argument("module", help="path to the adapter .py module")
@@ -108,15 +110,17 @@ def build_parser():
     an.add_argument("--base", choices=("basic", "hdf5"), default="basic",
                     help="hdf5: build on Sieve's HDF5 reader (default basic)")
     an.add_argument("--dir", default=".", help="where to write it (default .)")
-    aa = asub.add_parser("add", help="install an adapter file")
-    aa.add_argument("module", help="the adapter .py file")
-    asub.add_parser("list", help="installed adapters, in the order they are asked")
+    aa = asub.add_parser("add", help="trust a reader file (its hash goes in the ledger)")
+    aa.add_argument("module", help="the reader .py file")
+    asub.add_parser("list", help="trusted readers, in the order they are asked")
     aw = asub.add_parser("which", help="which reader takes a file, and who else would")
     aw.add_argument("filepath")
     at = asub.add_parser("test", help="inspect a file and check a small read")
     at.add_argument("filepath")
-    ar = asub.add_parser("remove", help="uninstall an adapter")
-    ar.add_argument("name", help="adapter name or file name")
+    at.add_argument("--reader", help="the reader to check (default: the one Sieve "
+                                     "would use)")
+    ar = asub.add_parser("remove", help="take a reader out of the ledger")
+    ar.add_argument("name", help="reader name or key")
 
     papi = sub.add_parser("api", help="machine interface for front ends: JSON in, "
                                       "JSON out (vislang/server/api.py)")
@@ -142,7 +146,8 @@ def main(argv=None):
         elif args.cmd == "disconnect":
             report = do_disconnect(args.host)
         elif args.cmd == "inspect":
-            report = do_inspect(args.uri, args.positions, allow_fetch=args.allow_fetch)
+            report = do_inspect(args.uri, args.positions, allow_fetch=args.allow_fetch,
+                                reader=args.reader)
         elif args.cmd == "estimate":
             report = do_estimate(args.spec)
         elif args.cmd == "execute":
@@ -159,7 +164,7 @@ def main(argv=None):
                 "add": lambda: do_adapter_add(args.module),
                 "list": do_adapter_list,
                 "which": lambda: do_adapter_which(args.filepath),
-                "test": lambda: do_adapter_test(args.filepath),
+                "test": lambda: do_adapter_test(args.filepath, args.reader),
                 "remove": lambda: do_adapter_remove(args.name),
             }[args.action]()
         elif args.cmd == "submit-binding":

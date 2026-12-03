@@ -28,7 +28,9 @@ with no sink is a **dry run** — you get the inferred plan, nothing is read.
 
 ## The forms (available in a spec with no imports)
 
-`source(uri, positions=None)` · `fields(node, keep)` · `region(node, x=(a,b), …)`
+`source(uri, reader=None, positions=None)` — `reader` names a trusted reader
+(a name, `sha256:` key, or reader file) instead of letting Sieve pick ·
+`fields(node, keep)` · `region(node, x=(a,b), …)`
 — in the data's own coordinates, the ones ParaView shows (world on points and on
 a grid that states its origin/spacing or points; cells on a grid that does not);
 `coords="world"|"cells"` pins them — (or by centre: `region(node, center=…, size=s)`, box = centre ± size/2, where
@@ -96,11 +98,12 @@ all — as one time-aligned dataset.
 
 ## MCP tools (called directly, not written in a spec)
 
-- **`inspect(filepath, positions=None)`** — read a file's schema (metadata only).
+- **`inspect(filepath, positions=None, reader=None)`** — read a file's schema (metadata only).
   Use it before writing a spec. It may return one of two **handshakes** instead
   of a schema (see below).
-- **`submit_adapter(filepath, module_code)`** — verify + freeze a reader you wrote
-  for an unrecognized format (answers a `NEEDS_ADAPTER` handshake).
+- **`submit_adapter(filepath, module_code)`** — check a reader you wrote for an
+  unrecognized format against the real file and trust its hash (answers a
+  `NEEDS_ADAPTER` handshake).
 - **`submit_binding(filepath, binding_json)`** — verify + freeze a semantic
   binding you wrote for an HDF5 file (answers a `BINDING_AVAILABLE` offer).
 - **`estimate_render_cost(filepath)`** — predict browser payload + disk-read cost
@@ -129,8 +132,9 @@ relevant `instructions/*.md`); you call a follow-up `submit_*` tool that runs a
 **deterministic verifier** and freezes the result. Two cases today:
 
 - **Unknown format** → `inspect` returns `NEEDS_ADAPTER` (format evidence). You
-  write a reader module and `submit_adapter`; conformance against the real file is
-  the trust step. Guide: `instructions/writing-adapters.md`.
+  write a reader (one `FormatAdapter` subclass) and `submit_adapter`; the check
+  against the real file is the trust step, and its hash goes in the ledger.
+  Guide: `instructions/writing-adapters.md`.
 - **HDF5 with only a generic listing** → `inspect` appends `BINDING_AVAILABLE`
   (the schema tree). You propose a binding JSON and `submit_binding`;
   `verify_binding` against the file's own metadata is the oracle. Optional
@@ -168,12 +172,14 @@ the rule that layer owns — read those first when working inside a folder.
   `Uniform`, `Curvilinear`, `CurvilinearUnread`, `CurvilinearSample` or None —
   and how a cut, a coarsening and a world box act on it.
   `adapters/` holds the Tier-0 readers, one module each (yt, VTK, HDF5, netCDF-3, FITS,
-  GenericIO, npz, size-checked raw) and `NeedsAdapterError`; `llm_adapter.py` the Tier-1 session-model
-  handshake (`gather_adapter_evidence`, `conform_and_freeze`);
-  `generated_adapters/` the frozen modules; `schema_binding.py` HDF5 semantics;
-  `user_adapters.py` readers the user writes by hand (`sieve adapter
-  new|add|list|which|test|remove`, templates in `adapter_templates/`), asked
-  before every other reader, local only for now.
+  GenericIO, npz, size-checked raw) and `NeedsAdapterError`. Every other
+  reader — the user's or the model's — is the same contract in one `.py` file,
+  trusted by its sha256 in the ledger (`readers.py`: `sieve adapter
+  new|add|list|which|test|remove`, templates in `adapter_templates/`; the
+  user's asked before Sieve's own, the model's after; a remote run ships them
+  by hash, `remote/ship.py`). `reader_check.py` is the one check — required by
+  `submit_adapter`, run on request by `sieve adapter test` — and the format
+  evidence for the handshake; `schema_binding.py` HDF5 semantics.
   → `instructions/adapters.md`, `instructions/soundness.md`.
 - **Sinks** — `vislang/output/`: `render.py` (headless k3d → browser;
   `instructions/rendering.md`), `save.py` (format-preserving writer).
@@ -209,8 +215,10 @@ package, never in them.
 1. **Soundness over guessing.** Never hand-parse raw bytes; never trust generated
    code on faith. You *propose* a verifiable artifact; a deterministic check
    validates it; only verified, frozen artifacts run. → `instructions/soundness.md`
-2. **Use trusted readers, in tiers.** Installed library → verified frozen adapter
-   → (headerless raw) only via a size-checked filename convention; else raise.
+2. **Use trusted readers, in tiers.** The user's readers → installed library →
+   the model's checked readers → (headerless raw) only via a size-checked
+   filename convention; else raise. A reader outside Sieve runs only while its
+   file's hash is in the ledger — naming it in a spec trusts nothing.
 3. **Rendering is headless.** No GPU/X on compute nodes; the look is set in the
    spec. The lever for a cheap overview is `subsample`/`region`, never `compress`.
 4. **Write minimal specs** to the single `spec.py`; one concern per line; narrow

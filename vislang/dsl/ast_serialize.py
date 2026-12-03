@@ -73,8 +73,11 @@ def _as_list(x):
 # in an object-typed field fails loudly here, not as a json.dumps TypeError)
 # ---------------------------------------------------------------------------
 def _ser_source(n):
-    return {"kind": "source", "uri": n.uri, "positions": _as_list(n.positions)
-            if n.positions is not None else None}
+    out = {"kind": "source", "uri": n.uri, "positions": _as_list(n.positions)
+           if n.positions is not None else None}
+    if n.reader is not None:            # absent = the old wire shape
+        out["reader"] = n.reader
+    return out
 
 
 def _ser_fields(n):
@@ -193,6 +196,7 @@ _OPTIONAL_KEYS = {
     "region": (_PER_STEP_KEYS | _TAGGED_KEYS | _PER_STEP_EXTRA | _BOUNDS_KEYS
                | _TAG_LISTS | {"coords"}),
     "timesteps": frozenset(("labels",)),
+    "source": frozenset(("reader",)),
 }
 
 
@@ -224,6 +228,9 @@ def _val_source(s, where):
     if p is not None:
         if not _is_seq(p) or len(p) != 3 or not all(isinstance(v, str) for v in p):
             _fail(where, f"'positions' must be null or 3 variable names, got {p!r}")
+    r = s.get("reader")
+    if "reader" in s and (not isinstance(r, str) or not r.strip()):
+        _fail(where, f"'reader' must be a non-empty string, got {r!r}")
 
 
 def _val_fields(s, where):
@@ -631,7 +638,8 @@ def _validate_plan(plan):
 # ---------------------------------------------------------------------------
 def _build_source(s, _):
     p = s["positions"]
-    return SourceNode(uri=s["uri"], positions=None if p is None else tuple(p))
+    return SourceNode(uri=s["uri"], positions=None if p is None else tuple(p),
+                      reader=s.get("reader"))
 
 
 def _build_fields(s, up):

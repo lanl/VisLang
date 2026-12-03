@@ -11,9 +11,12 @@ plan steps + saved variables) is printed to stdout between sentinel lines so
 the caller can parse it out of any adapter chatter.
 
 Soundness: the executor is a fixed, audited artifact; each request is inert
-data validated against an allowlist (ast_serialize.from_plan_json). The LLM
-schema-binding path is disabled outright — the reducer must be deterministic
-and must never call out to a model.
+data validated against an allowlist (ast_serialize.from_plan_json). The only
+code a caller sends is reader files its own ledger trusts (remote/ship.py):
+`--readers DIR --ladder …` names them by hash, and a file whose bytes do not
+hash to its name is refused before any data is read (formats/readers.py
+use_shipped). The LLM schema-binding path is disabled outright — the reducer
+must be deterministic and must never call out to a model.
 
 Usage (local test or remote via ssh):
     python vislang_exec.py --plan plan.json --out reduced.npz
@@ -35,7 +38,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
 # Soundness: the reducer never calls the LLM. But it MAY reuse a frozen binding
 # (cache-only) so its schema — variable names, grid dims — agrees with whatever
 # the local planner froze when it built this plan. A cache miss falls back to
-# the generic listing; no generated code ever runs here.
+# the generic listing. A reader the model wrote runs here only once the
+# caller's check accepted it and the caller shipped it by hash.
 os.environ.setdefault("VISLANG_BINDING_CACHE_ONLY", "1")
 # The reducer writes a TRANSIENT npz that is pulled and deleted; a provenance
 # record here would describe a temp sink and a cluster-local path. Nothing opens
@@ -137,7 +141,7 @@ def _geometry_desc(info):
     return geo.descriptor(info.geometry)
 
 
-def _inspect_report(path):
+def _inspect_report(path, reader=None):
     """Metadata-only inspect on the remote (no bulk read, no data shipped): print
     the schema meta between the sentinels. For HDF5 the raw schema tree is
     included so the CALLER can bind locally (bindings are keyed by a
@@ -147,7 +151,7 @@ def _inspect_report(path):
     from vislang.formats.inspect import inspect_file
     from vislang.formats import adapters
     try:
-        info = inspect_file(path)
+        info = inspect_file(path, reader=reader)
     except adapters.NeedsAdapterError as e:
         meta = {"vislang_exec": PLAN_VERSION, "ok": True, "needs_adapter": True,
                 "evidence": e.evidence}
@@ -255,7 +259,8 @@ def _run_single(text, out):
     chain_head = terminal
     while getattr(chain_head, "upstream", None) is not None:
         chain_head = chain_head.upstream
-    info = inspect_file(chain_head.uri, positions=chain_head.positions)
+    info = inspect_file(chain_head.uri, positions=chain_head.positions,
+                        reader=chain_head.reader)
 
     import numpy as np
     with np.load(out) as z:
@@ -414,7 +419,8 @@ def _run_folder_delta(text, manifest_path, outdir, dedupe_geometry=False):
                 if path is None:
                     where = "a single file" if None in files else src_node.uri
                     return _fail(f"manifest names timestep #{label} not present in {where}")
-                info = inspect_file(path, positions=src_node.positions)
+                info = inspect_file(path, positions=src_node.positions,
+                                    reader=src_node.reader)
                 if schema is None:
                     schema = {"variables": list(info.variables),
                               "dimensions": info.wire_dimensions(),
@@ -557,10 +563,25 @@ def _main(argv=None):
     ap.add_argument("--inspect", metavar="PATH",
                     help="metadata-only inspect: print schema meta and exit "
                          "(no --plan/--out needed)")
+    ap.add_argument("--reader", help="with --inspect: the reader to use, by name "
+                                     "or key (a plan names its own)")
+    ap.add_argument("--readers", metavar="DIR",
+                    help="the caller's trusted readers, each stored as "
+                         "<sha256>.py; this host's own ledger is not used")
+    ap.add_argument("--ladder", default="",
+                    help="with --readers: the caller's ladder, "
+                         "user:<sha256>,…,model:<sha256>,… in order")
     args = ap.parse_args(argv)
 
+    if args.readers:
+        from vislang.formats import readers
+        try:
+            readers.use_shipped(os.path.expanduser(args.readers),
+                                readers.parse_ladder(args.ladder))
+        except Exception as e:
+            return _fail(f"shipped readers: {type(e).__name__}: {e}")
     if args.inspect:
-        return _inspect_report(args.inspect)
+        return _inspect_report(args.inspect, args.reader)
     if not (args.plan or args.stdin) or not (args.out or args.outdir):
         return _fail("need (--plan | --stdin) and (--out | --outdir), "
                      "unless --inspect PATH")

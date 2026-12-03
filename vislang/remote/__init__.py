@@ -8,8 +8,11 @@ running next to the data. What comes back over the wire is the reduced result.
 
 Two rules this package does not bend:
 
-  - **Never run code that crossed the network.** A plan is data, validated
+  - **Never run code the caller did not trust.** A plan is data, validated
     against an allowlist by `dsl/ast_serialize.py` before it rebuilds an AST.
+    The one kind of code that crosses is a reader file the caller's ledger
+    trusts (`ship.py`), and the reducer runs it only if its bytes hash to the
+    key it was sent under.
   - **Never allocate.** In srun mode the reducer steps into an allocation that
     is already held, and never creates one (never `sbatch`, never `salloc`).
     An allocation spends real, shared time — propose the command, let a human

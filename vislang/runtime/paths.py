@@ -71,8 +71,15 @@ def bindings_dir():
     return new
 
 
-def user_adapters_dir():
-    """Readers the user wrote by hand (`sieve adapter add`). `$VISLANG_ADAPTERS`
-    overrides; else `<home>/adapters`, so they survive a pull or reinstall of
+def readers_dir():
+    """Trusted readers beyond Sieve's own: their content-addressed copies and
+    the ledger that lists them (formats/readers.py). `$VISLANG_READERS`
+    overrides; else `<home>/readers`, so they survive a pull or reinstall of
     the code and never sit inside the package."""
+    return os.environ.get("VISLANG_READERS") or os.path.join(home(), "readers")
+
+
+def legacy_adapters_dir():
+    """Where hand-written readers lived before the ledger: any `.py` there was
+    trusted for being there. Read once, to move them into the ledger."""
     return os.environ.get("VISLANG_ADAPTERS") or os.path.join(home(), "adapters")

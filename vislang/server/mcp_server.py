@@ -90,7 +90,8 @@ def disconnect(host: str) -> str:
 
 
 @mcp.tool()
-def inspect(filepath: str, positions: str = None, allow_fetch: bool = False) -> str:
+def inspect(filepath: str, positions: str = None, allow_fetch: bool = False,
+            reader: str = None) -> str:
     """Read a file's schema — variables, dimensions, attributes — metadata only, no bulk data.
 
     Use this to write a spec: you need to know what fields and axes exist before
@@ -112,13 +113,18 @@ def inspect(filepath: str, positions: str = None, allow_fetch: bool = False) -> 
     positions: optional "x,y,z" override naming the spatial-coordinate variables
     when auto-detection can't tell (e.g. particle data with unusual names).
 
+    reader: optional, the reader to use instead of the one Sieve would pick — a
+    reader's name, its key (sha256:…), or the path of a reader file. It runs
+    only if it is trusted (built in, added by the user, or accepted by
+    submit_adapter); a spec names it the same way, source(uri, reader=...).
+
     Inspect never copies data on its own. A remote file whose schema only a
     whole-file copy could read (no reducer on the host, or a format it does not
     recognize — e.g. one that needs an adapter) returns SCHEMA UNAVAILABLE with
     the file's size. Tell the user; pass allow_fetch=True only once they approve
     that copy.
     """
-    return do_inspect(filepath, positions, allow_fetch=allow_fetch)
+    return do_inspect(filepath, positions, allow_fetch=allow_fetch, reader=reader)
 
 
 @mcp.tool()
@@ -153,15 +159,16 @@ def provenance(filepath: str, spec_only: bool = False) -> str:
 
 @mcp.tool()
 def submit_adapter(filepath: str, module_code: str) -> str:
-    """Validate and freeze a reader adapter you wrote for a file `inspect` didn't recognize.
+    """Check a reader you wrote for a file `inspect` didn't recognize, and trust it.
 
     Call this after `inspect` returned a `NEEDS_ADAPTER` handshake and you wrote a
-    module (FILETYPE, EXTENSIONS, inspect(filepath), read_array(filepath, location)).
-    It is the deterministic trust step: the module is exec'd, its inspect() is run
-    against THIS real file and structurally validated, and read_array() is checked
-    to return real data. On success the module is frozen to generated_adapters/ and
-    registered (future files of this format need no model). On failure it returns
-    the violation/traceback — fix the module and call submit_adapter again.
+    module defining one FormatAdapter subclass (name, can_handle, inspect -> Schema,
+    read), as instructions/writing-adapters.md describes. It is the deterministic
+    trust step: the reader must claim THIS real file, its inspect must return a
+    Schema, and a narrowed read must return exactly the cells a wider read holds.
+    On success the module's sha256 goes in the reader ledger (later files of this
+    format need no model). On failure it returns the step that failed — fix the
+    module and call submit_adapter again.
     """
     return do_submit_adapter(filepath, module_code)
 
@@ -210,7 +217,7 @@ def run_pipeline(spec_path: str, confirm: bool = False, without_allocation: bool
     A spec is built from FORMS (no imports needed). Each form is a declarative
     GOAL that builds a node; nothing reads data until a sink runs:
 
-      source(uri, positions=None)        the dataset — ONE file (inspect under the hood)
+      source(uri, reader=None, positions=None)  the dataset — ONE file (inspect under the hood)
       fields(node, keep)                 keep only these variables
       region(node, x=(a,b), ...)         spatial crop (grid: index ranges;
                                          points: world-coordinate bounding box)

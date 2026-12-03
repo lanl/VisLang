@@ -6,6 +6,7 @@ this machine), the catalog and the planner.
                               "u@fakehost:/abs/path" names /abs/path here
     install_login_inspect()   also answer the login-node `--inspect`
     EXECS, MANIFESTS, FETCHES what was shipped, and what was copied whole
+    SHIPPED                   reader files copied to the host (remote/ship.py)
 
 Shared by test_region_tags, test_geometry, test_region_coords and test_gates.
 """
@@ -13,6 +14,7 @@ Shared by test_region_tags, test_geometry, test_region_coords and test_gates.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,7 +27,7 @@ EXEC = os.path.join(REPO, "vislang_exec.py")
 os.environ.setdefault("VISLANG_NO_BINDING", "1")
 os.environ.setdefault("VISLANG_REMOTE_REPO", REPO)
 
-EXECS, MANIFESTS, FETCHES = [], [], []
+EXECS, MANIFESTS, FETCHES, SHIPPED = [], [], [], []
 ORIGINALS = {}           # what install_fake_remote replaced, for a test to restore
 
 
@@ -48,6 +50,15 @@ def install_fake_remote():
             return hashlib.md5(f.read(nbytes)).hexdigest()
 
     def fake_run_remote(conn, command, stdin_bytes=None, timeout=None):
+        if "tar -xf - -C" in command:            # remote/ship.py copying readers
+            import io
+            import tarfile
+            folder = os.path.expanduser(command.rsplit("-C", 1)[1].strip())
+            os.makedirs(folder, exist_ok=True)
+            with tarfile.open(fileobj=io.BytesIO(stdin_bytes)) as tar:
+                tar.extractall(folder)
+                SHIPPED.extend(tar.getnames())
+            return 0, "", ""
         if command.startswith("rm -"):
             for tok in command.split()[2:]:
                 shutil.rmtree(tok, ignore_errors=True)
@@ -72,6 +83,10 @@ def install_fake_remote():
                 extra = ["--manifest", command.split("--manifest", 1)[1].strip().split()[0]]
             if "--dedupe-geometry" in command:
                 extra.append("--dedupe-geometry")
+            words = shlex.split(command)
+            for opt in ("--readers", "--ladder"):
+                if opt in words:
+                    extra += [opt, os.path.expanduser(words[words.index(opt) + 1])]
             EXECS.append(json.loads(stdin_bytes.decode()))
             r = subprocess.run([PY, EXEC, "--stdin", flag, rout, *extra],
                                input=stdin_bytes, capture_output=True, cwd=REPO)
@@ -132,8 +147,9 @@ def install_fake_remote():
     inspect.remote_is_dir = lambda uri: os.path.isdir(local_path(uri))
     inspect.remote_timestep_files_stat = fake_files_stat
     # The login-node inspect behind `estimate`: metadata of the "remote" file.
-    inspect._inspect_remote = (lambda uri, positions=None, allow_fetch=True:
-                               inspect.inspect_file(local_path(uri), positions=positions))
+    inspect._inspect_remote = (lambda uri, positions=None, allow_fetch=True, reader=None:
+                               inspect.inspect_file(local_path(uri), positions=positions,
+                                                    reader=reader))
 
 
 def install_login_inspect():
@@ -146,7 +162,13 @@ def install_login_inspect():
     def run_remote_with_inspect(conn, command, stdin_bytes=None, timeout=None):
         if "--inspect" not in command:
             return real_run_remote(conn, command, stdin_bytes, timeout)
-        r = subprocess.run([PY, EXEC, "--inspect", shlex.split(command)[-1]],
+        words = shlex.split(command)
+        extra = []
+        for opt in ("--readers", "--ladder", "--reader"):
+            if opt in words:
+                extra += [opt, os.path.expanduser(words[words.index(opt) + 1])]
+        path = words[words.index("--inspect") + 1]
+        r = subprocess.run([PY, EXEC, *extra, "--inspect", path],
                            capture_output=True, text=True, cwd=REPO,
                            env={**os.environ, "VISLANG_NO_BINDING": "1"})
         return r.returncode, r.stdout, r.stderr

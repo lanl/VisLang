@@ -41,7 +41,7 @@ Available in a spec with no imports:
 
 | Form | Purpose |
 |---|---|
-| `source(uri, positions=None)` | the dataset; a folder is a time series |
+| `source(uri, reader=None, positions=None)` | the dataset; a folder is a time series; `reader` names a trusted reader |
 | `fields(node, keep)` | keep only these variables |
 | `region(node, x=(a,b), …)` | crop to a box |
 | `subsample(node, f)` | stride, uniformly or per axis |

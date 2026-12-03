@@ -11,11 +11,17 @@ How a run works: the interpreter walks the chain, inspects the `source`,
 **fuses** the narrowing forms into one read, then materializes and runs the sink.
 A spec with no sink is dry-run (the inferred plan is reported; nothing is read).
 
-## source(uri, positions=None) -> node
+## source(uri, reader=None, positions=None) -> node
 Starts a chain; names the dataset.
 - `uri` — a local path to **one file** (globs are rejected); a remote
   `ssh://[user@]host/path` / `user@host:/path`; or a **folder** (a *timeseries* —
   see below).
+- `reader` — the reader to use instead of the one Sieve would pick: a built-in's
+  name (`"hdf5"`, any case), a trusted reader's name or key (`"sha256:…"`), or
+  the path of a reader file. It runs only if trusted (`sieve adapter add`, or
+  accepted by `submit_adapter`); naming a file does not trust it. A named
+  reader is not asked whether it claims the file. Over a folder it reads every
+  timestep; on a remote source it is shipped to the host by hash.
 - `positions` — `('x','y','z')` override naming the coordinate variables when
   auto-detection can't tell (point data with unusual names).
 
@@ -356,7 +362,7 @@ with a note until a writer exists).
 source writes VTK — that is how you hand a narrowed result to ParaView. Two
 limits: conversion never **resamples** (a grid cannot become a point set or the
 reverse — that is a computation, not a format change, and it raises), and a
-format read through a generated adapter can be converted *out of* but never
+format read through a generated reader can be converted *out of* but never
 *into* (writers are trusted-library only).
 
 **VTK targets.** `.vti` holds an evenly spaced grid (an origin and one spacing

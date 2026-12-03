@@ -153,12 +153,12 @@ def fake_transfer_dir(conn, remote_dir, local_dir):
     return local_dir
 
 
-def fake_inspect_remote(uri, positions=None, allow_fetch=True):
+def fake_inspect_remote(uri, positions=None, allow_fetch=True, reader=None):
     """Remote schema read, backed by a local inspect of the same path.
     `allow_fetch` is accepted (and irrelevant here — this fake never fetches)
     because the estimate path passes allow_fetch=False to forbid the whole-file
     fallback."""
-    return inspect_file(local_path(uri), positions=positions)
+    return inspect_file(local_path(uri), positions=positions, reader=reader)
 
 
 def fake_remote_is_dir(uri):

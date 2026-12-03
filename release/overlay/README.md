@@ -175,15 +175,17 @@ Sieve reads a file only when it has a reader for its format. To add a format, yo
 
 ```console
 $ sieve adapter new mysim               # writes mysim.py
-$ sieve adapter add mysim.py            # installs it
+$ sieve adapter add mysim.py            # trusts it
 $ sieve adapter test /data/run1.h5      # inspects a file and checks a small read
 ```
 
-The template asks for three methods: one that recognizes your files, one that describes a file without reading its data, and one that returns a variable as an array. For a layout stored inside HDF5, `--base hdf5` builds on Sieve's own HDF5 reader, so only the first two are needed. Your readers are asked before Sieve's own, and each takes only the files it recognizes. `sieve adapter list` and `sieve adapter which <file>` show which reader handles what.
+The template asks for three methods: one that recognizes your files, one that describes a file without reading its data, and one that returns a variable as an array. For a layout stored inside HDF5, `--base hdf5` builds on Sieve's own HDF5 reader, so only the first two are needed. Your readers are asked before Sieve's own, and each takes only the files it recognizes. `sieve adapter list` and `sieve adapter which <file>` show which reader handles what. To choose the reader yourself, name it in the spec: `source("/data/run1.h5", "MySim")`.
 
-Over MCP, the agent can write the reader for you. When `inspect` meets an unknown format, it returns `NEEDS_ADAPTER` with evidence about the file. The agent writes a reader using a library you already have, and Sieve keeps it only if it reads the actual file. The raw-volume reader began this way.
+`add` trusts the file by its hash and keeps a copy, so editing `mysim.py` afterwards changes nothing until you add it again.
 
-Readers are local to the machine they are installed on, so a remote run reads its files with the readers of the remote copy. [instructions/writing-adapters.md](instructions/writing-adapters.md) covers both routes in full.
+Over MCP, the agent can write the reader for you. When `inspect` meets an unknown format, it returns `NEEDS_ADAPTER` with evidence about the file. The agent writes the same kind of file, using a library you already have, and Sieve trusts it only if it reads the actual file. The raw-volume reader began this way.
+
+A remote run uses the same readers: Sieve copies them to the remote machine by hash, and the remote side runs only a file whose contents match. [instructions/writing-adapters.md](instructions/writing-adapters.md) covers both routes in full.
 
 ## Where to read next
 

@@ -17,29 +17,62 @@ Narrowing, only the ReadRequest that `Narrowing.read_request()` builds.
 `inspect_file` turns the `Schema` into the `SourceInfo` the rest of the
 pipeline carries.
 
-## User adapters (`user_adapters.py`) — asked before the ladder
+## Readers beyond Sieve's own: the ledger (`readers.py`)
 
-A reader the user wrote by hand is a `FormatAdapter` subclass in one `.py` file
-in `paths.user_adapters_dir()` (`<home>/adapters`, or `$VISLANG_ADAPTERS`).
-`get_adapter` asks these first, in file order, and each takes a file only when
-its own `can_handle` says so — precision is the author's job. A user reader
-that claims a file and then fails in `inspect` hands the file to the next
-reader (`inspect._inspect_with`), with a warning; its error stands only when no
-other reader takes the file. Names are routing keys, so a user adapter may not
-take a built-in's name or another user adapter's.
+A reader the user or the session model wrote is the same thing as a built-in:
+one `.py` file defining one `FormatAdapter` subclass (`reader_check.module_class`
+refuses a file with none or several). It runs only when the sha256 of its file
+is in the ledger, `paths.readers_dir()` (`<home>/readers`, or
+`$VISLANG_READERS`): `ledger.json` lists the trusted hashes, each with its
+format name, origin and a note, and the file itself is kept beside it as
+`<sha256>.py`. That copy is what runs, and it must still hash to its name when
+it is loaded. A hash reaches the ledger one of two ways:
 
-There is no verification gate: the person who wrote it vouches for it, as for
-an edit to Sieve's own readers. The gate stays on the model's route. `sieve adapter test`
-is the check on request — inspect, then a narrowed corner read compared with a
-wider read cut down. `sieve adapter new` writes a template from
-`adapter_templates/` (`basic`: `read()` returns the full array and the base
-`read_part` narrows it; `hdf5`: subclasses `HDF5Adapter`, so reading, with its
-hyperslab pushdown, is inherited through each `Variable.location`). A user
-reader's `inspect` must return a `Schema`; `inspect.as_schema` refuses anything
-else with a message pointing at the template.
+- **origin `user`** — `sieve adapter add FILE`. The person who wrote or read it
+  vouches for it, as for an edit to Sieve's own readers; no check is required.
+- **origin `model`** — `submit_adapter(DATA, code)`. It must pass
+  `reader_check.check` against the data file it was written for: it claims the
+  file, `inspect` returns a `Schema` with variables and a grid or rows, and a
+  narrowed corner read returns numbers in exactly the asked shape, equal to the
+  same cells cut from a wider read. `sieve adapter test` runs the same check on
+  request.
 
-Not yet: user adapters are local only. The remote reducer runs `inspect_file`
-in the remote checkout, which has its own (usually empty) folder.
+Names are what `inspect`, `save` and provenance call a format (and how a
+`SourceInfo` finds its reader again), so they stay unique: a reader may not
+take a built-in's name in any case, adding one under a listed name replaces
+that entry, and a model's reader never replaces the user's. Editing a trusted
+file changes its hash, so it runs only once it is added again. The old
+adapters folder (`$VISLANG_ADAPTERS`), where any `.py` was trusted for being
+there, is moved into the ledger once, as the user's.
+
+When a source names no reader, `get_adapter` asks the user's readers (in the
+order added), then the Tier-0 registry, then the model's readers; each takes a
+file only when its own `can_handle` says so — precision is the author's job. A
+reader from the ledger that claims a file and then fails in `inspect` hands the
+file to the next reader (`inspect._inspect_with_ladder`), with a warning; its
+error stands only when no other reader takes the file.
+
+`source(uri, reader=...)` (and `inspect(path, reader=...)`) names a reader
+instead: a built-in's name, a trusted reader's name or key (`sha256:<hex>`),
+or the path of a reader file, which runs only if its hash is in the ledger —
+naming a file never trusts it. A named reader is not asked `can_handle`. The
+pin is part of the remote catalog's source id, and an output's provenance
+records the hash of the reader file that read its input (`input.reader`).
+
+**On a remote host** the caller's ledger stands in for the host's own.
+`remote/ship.py` copies every trusted reader the run may use to
+`~/.vislang/readers/<sha256>.py` once per host per process (one ssh round trip
+carrying only the files not yet sent), and the executor is told
+`--readers DIR --ladder user:<sha>,…,model:<sha>`; it loads each by hash
+(`readers.use_shipped`) and refuses one whose bytes do not match. A plan names
+a pinned reader by key, never by path. With an empty ledger and nothing pinned
+no flags are sent, so an older remote checkout still serves every source
+Sieve's own readers take.
+
+`sieve adapter new` writes a template from `adapter_templates/` (`basic`:
+`read()` returns the full array and the base `read_part` narrows it; `hdf5`:
+subclasses `HDF5Adapter`, so reading, with its hyperslab pushdown, is
+inherited through each `Variable.location`).
 
 ## The trust ladder
 - **Tier 0 — installed, hand-written readers (full trust).** `yt` first (it
@@ -62,11 +95,11 @@ in the remote checkout, which has its own (usually empty) folder.
 - **Tier 1 — no built-in reader, but a trusted library exists.** `get_adapter`
   raises `NeedsAdapterError` and the `inspect` tool returns a `NEEDS_ADAPTER`
   handshake. The **session model** (not a separate API) identifies the format and
-  writes a small module with only `inspect` + `read_array` using that library,
-  then calls `submit_adapter`, which runs the hand-written conformance gate
-  (`llm_adapter.conform_and_freeze`) against the real file and, on pass, **freezes**
-  it to `generated_adapters/<ext>.py` and registers it — Tier 0 for future files
-  (no model at all). Guide: `vislang://instructions/writing-adapters`.
+  writes a reader with that library — the same `FormatAdapter` contract as
+  every other reader — then calls `submit_adapter`, which runs the hand-written
+  check (`reader_check.check`) against the real file and, on pass, puts the
+  file's hash in the ledger: future files of the format need no model at all.
+  Guide: `vislang://instructions/writing-adapters`.
 - **Tier 2 — headerless / handmade raw bytes with no library.** Generally NOT
   supported; raise `UnsupportedFormatError` rather than guess a byte layout. The
   one sanctioned exception is a **declared, verifiable convention**: the
