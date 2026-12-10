@@ -67,10 +67,6 @@ def region(ds: Dataset,
                 spacing= ds.spacing,
                 shape= ds.shape)
 
-# convert cell indices to world coordinates
-def convert_ci_to_wc(index, origin, spacing):
-    return origin + index * spacing
-
 #wcPos = origin + index * spacing
 def verify_axis(low: float, high:float, origin: float, spacing: float, max: int) -> bool:
     max_wc = convert_ci_to_wc(max-1, origin, spacing)
@@ -82,6 +78,11 @@ def verify_axis(low: float, high:float, origin: float, spacing: float, max: int)
     if low != None and high != None and low >= high:
         raise ValueError("Invalid region bounds")
 
+
+# convert cell indices to world coordinates
+def convert_ci_to_wc(index, origin, spacing):
+    return origin + index * spacing
+
 # convert world coordinates to cell indices.
 # float, float, float, float --> int,int
 def convert_wc_to_ci(low: float, high:float, origin: float, spacing: float, max_size: int) -> tuple[int, int]:
@@ -89,18 +90,17 @@ def convert_wc_to_ci(low: float, high:float, origin: float, spacing: float, max_
     if low is None:
         readFrom_cell_index = 0
     else: 
-        readFrom_cell_index = math.ceil((low - origin) / spacing)
+        readFrom_cell_index = math.ceil((low - origin) / spacing) # Design choice 1: either use math.floor to include cell 0 when partial hit, or next cell only
 
     if high is None:
         readUntil_cell_index = max_size
     else: 
         readUntil_cell_index = math.floor((high - origin) / spacing + 1) # (+1) because numpy upperbound is exclusive
 
-    readFrom_cell_index = max(0, readFrom_cell_index) # or strictly fail
-    readUntil_cell_index = min(max_size, readUntil_cell_index) # or strictly fail
+    readFrom_cell_index = max(0, readFrom_cell_index) #  Design Choice 2: strictly fail when negatively out of bounds
+    readUntil_cell_index = min(max_size, readUntil_cell_index) # Design Choice 2: strictly fail when positively out of bounds
 
     return readFrom_cell_index, readUntil_cell_index
-
 
 
 def test_convert_wc_to_ci_1():
